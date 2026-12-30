@@ -630,19 +630,32 @@ def check_015(plan) -> list[dict]:
     return out
 
 
-def brand_alternative(tokens: dict, against: list[str], floor: float = DISTINCT_DELTA_E) -> tuple[str, str] | None:
+def _as_drawn(l, tokens):
+    """The colour a layer would be drawn in if it were given another one: a layer that steps back is mixed with the land at its own strength.
+    None for a layer at full strength, whose colours are drawn as they are."""
+    import map_emphasis as me
+    import map_plan as mp
+    k = me.OPACITY.get(getattr(l, "emphasis", "primary"), 1.0)
+    own = str((l.spec.get("symbol") or {}).get("color") or "")
+    if k >= 1 or (own and str(_data_color(l)[0]).upper() == str(mp.resolve_color(own, tokens, l.id)).upper()):
+        return None
+    return lambda c: cl.mix(tokens["land"], c, k)
+
+
+def brand_alternative(tokens: dict, against: list[str], floor: float = DISTINCT_DELTA_E, drawn=None) -> tuple[str, str] | None:
     """1.14.0: the brand colour (a categorical or status token) that stays most distinct from every colour in `against` under
     normal vision and the three colour-vision types, as (token, hex), when it clears `floor`; else None. The warnings name it, so the fix is
-    one line of the MapSpec, not a search through the palette."""
+    one line of the MapSpec, not a search through the palette. `drawn` turns a colour into the one the layer would be seen in."""
     taken = {str(a).upper() for a in against}
     # 5.29.0 (first pass 48-60): a status colour says good or bad, so it is offered only where no colour of the palette stands apart
     for cands in ([(f"@brand.categorical.{i}", c) for i, c in enumerate(tokens.get("categorical") or [])],
                   [(f"@brand.status.{k}", c) for k, c in (tokens.get("status") or {}).items()]):
         best = None
         for tok, c in cands:
-            if str(c).upper() in taken:
+            seen = drawn(c) if drawn else c
+            if str(seen).upper() in taken:
                 continue
-            d = min((cl.cvd_min_delta_e(c, a) for a in against), default=99.0)
+            d = min((cl.cvd_min_delta_e(seen, a) for a in against), default=99.0)
             if best is None or d > best[2]:
                 best = (tok, c, d)
         if best and best[2] >= floor:
@@ -698,8 +711,13 @@ def check_016(plan) -> list[dict]:
     keep = [c for lid, c in color_of.items() if lid not in change and keyed.get(lid, True)]
     keep += [c for l in plan.layers if keyed.get(l.id, True) for c in (getattr(l, "colors", None) or []) if isinstance(c, str)]
     plan_: dict = {}
+    by_id = {l.id: l for l in plan.layers}
     for lid in change:
-        alt = brand_alternative(plan.tokens, keep + [c for _t, c in plan_.values()])
+        others = keep + [c for _t, c in plan_.values()]
+        # a layer that steps back is seen paler than the token named: the advice was one the layer already followed
+        alt = brand_alternative(plan.tokens, others, drawn=_as_drawn(by_id[lid], plan.tokens))
+        if alt is None and (alt := brand_alternative(plan.tokens, others)):
+            alt = (f"{alt[0]} with emphasis: primary", alt[1])
         if alt is None:
             plan_ = {}
             break

@@ -28,7 +28,9 @@ python3 "$GMAP_ROOT/scripts/terrain.py" los --dem dem.tif --a=-71.627,-33.045 --
   (IGN RGE ALTI, 1 m), Flanders `flanders-dhmv` (DHMV II DTM, 1 m WCS), Sweden `lantmateriet` (Markhöjdmodell, 1 m, only with the person's
   free Geotorget login: `/geo-spatial-mapping:map-credentials add lantmateriet --kind basic --host dl1.lantmateriet.se`; without it the map says what the login
   would add and uses the next source), Australia `ga-lidar-5m` (the populated coast; the rest from the next source), Japan `gsi-japan`
-  (10 m tiles). At the poles `arcticdem` and `rema` (32 m surface models). Each is credited for you; `auto` picks them by coverage.
+  (10 m tiles). At the poles `arcticdem` and `rema` (surface models: 2, 10 or 32 m, the coarsest that holds the cell asked for). Each is
+  credited for you; `auto` picks them by coverage. A source named with `--source` that cannot serve the window stops the fetch and says why;
+  `--stand-in` takes the next one of the chain instead.
 - **Great Britain by name**: `os-terrain-50` (OS Terrain 50, bare earth, 50 m). Its first use downloads one 162 MB zip from the OS Downloads
   API (keyless) and builds a national GeoTIFF in the cache, so `auto` never picks it. The cloud workspace may not reach api.os.uk: run
   `os_terrain.py build ZIP OUT.tif` on a computer that can and name the file.

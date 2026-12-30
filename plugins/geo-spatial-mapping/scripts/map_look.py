@@ -416,6 +416,7 @@ def derived_colors(tokens: dict) -> set[str]:
             if ns + nl:
                 out |= {c.upper() for c in hypsometric(sa, la, ns, nl, g)}
     out |= {c.upper() for nl in range(2, 10) for c in ice(sa, nl, g)}
+    out |= {c.upper() for c in ice(base["water"], 2, g)} if base.get("water") else set()      # a glacier among a map's areas (display.waters)
     # 5.25.11 (run 17, issues r, ai, al): a class colour that reads as the water is darkened apart from it (water_apart); its twin is a
     # colour of the brand's tokens too, for every ramp colour and every declared one
     out |= water_twins(base, out | {c.upper() for c in _hexes(base)})

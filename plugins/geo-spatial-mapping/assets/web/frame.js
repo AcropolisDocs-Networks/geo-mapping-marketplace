@@ -561,7 +561,7 @@
       if (k === " " && T && play && !(e.target && e.target.closest && e.target.closest("button,a"))) { e.preventDefault(); F.toggle(); return; }
       if ((k === "+" || k === "=") && E.zoomBy) { E.zoomBy(1); return; }
       if (k === "-" && E.zoomBy) { E.zoomBy(-1); return; }
-      if (k === "0") { E.resetView(); return; }
+      if (k === "0") { gmapView.whole = true; E.resetView(); return; }
       if (k === "f") { var fb = $("gm-fullscreen"); if (fb) fb.click(); return; }
       if (k === "?") { toggleHelp(); return; }
     });

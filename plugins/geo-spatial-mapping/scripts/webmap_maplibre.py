@@ -373,8 +373,13 @@ def lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, 
     name = to.safe_layer_name(lid)
     top = min(lod.TOP_ZOOM_MAX, zmax)
     zs = lod.zooms_for(top, zmin, cfg.get("min_zoom"))
-    blocks, report = lod.pyramid(gdf, zs, merge_gap_m=float(cfg["merge_gap_m"]), height_band_m=float(cfg["height_band_m"]),
-                                 lod_height=str(cfg["lod_height"]))
+    grid = lod.grid_levels(gdf, zs[0] if zs else top, top)
+    if grid:
+        top, zmax, zs, blocks, report = grid["first"], grid["last"], sorted(grid["blocks"]), grid["blocks"], grid["report"]
+    else:
+        blocks, report = lod.pyramid(gdf, zs, merge_gap_m=float(cfg["merge_gap_m"]), height_band_m=float(cfg["height_band_m"]),
+                                     lod_height=str(cfg["lod_height"]))
+    blocks = lod.named(blocks, gdf)
     notes = []
     # 5.25.14 (run 21, item 61): a zoom whose blocks are nearly as many as the footprints (246,161 blocks of 393,562 at zoom 15) weighs as
     # much as the footprints and adds little; it is left out, and the zoom below it is drawn up to the next one kept. Over the budget, the
@@ -404,15 +409,22 @@ def lod_tile_layer(lid: str, col: dict, *, zmin: int, zmax: int, scratch: Path, 
             budget = budget + base_bytes
         if rep["bytes"] <= budget or len(zs) <= 1:
             break
-        notes.append(f"layer '{lid}': the blocks of zoom {zs[-1] + 1} (page numbering) are left out, the zoom below drawn in their place, to keep "
-                     f"the blocks near {LOD_BUDGET_BYTES / 1048576:.0f} MB beside the footprints")
-        zs = zs[:-1]
+        # as many of the finest at once as their share of the blocks says is over: every writing of 184,741 tiles takes half a minute
+        a_block = (int(rep["bytes"]) - base_bytes) / max(1, sum(len(blocks[z]) for z in zs))
+        size = int(rep["bytes"])
+        while len(zs) > 1 and size > budget:
+            size -= a_block * len(blocks[zs[-1]])
+            notes.append(f"layer '{lid}': the blocks of zoom {zs[-1] + 1} (page numbering) are left out, the zoom below drawn in their place, to keep "
+                         f"the blocks near {LOD_BUDGET_BYTES / 1048576:.0f} MB beside the footprints")
+            zs = zs[:-1]
     zs = [z for z in zs if len(blocks[z])]
     if len(rep["paths"]) != 1:
         raise StyleError(f"layer '{lid}': GDAL's tiling call is not reachable here, so the layer cannot go into one PMTiles archive")
     info = {k: {"features": int(v["features"]), "minzoom": int(v["minzoom"]), "maxzoom": int(v["maxzoom"]), "kind": v["kind"], "cluster": False,
                 "points": int(v["features"]), "lod": k != name} for k, v in rep["layers"].items()}
-    if zs:
+    if zs and grid:
+        notes.append(f"layer '{lid}': every cell of its grid from zoom {top + 1}; below it, squares of {lod.CELL_PX} pixels, each in the class most of its ground has")
+    elif zs:
         notes.append(f"layer '{lid}': every footprint from zoom {top + 1}; below it, blocks at zooms {zs[0] + 1} to {top} (page numbering), "
                      + ", ".join(f"{report[z]['area_kept']:.1%} of the area at {z + 1}" for z in zs))
     return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": None, "source_layer": name,
@@ -605,6 +617,12 @@ def tile_layer(lid: str, col: dict, kind: str, *, zmin: int, zmax: int, cluster:
     notes += [n for n in rep["notes"] if "top zoom" not in n]
     return {"key": f"gm-{name}", "path": str(path), "bytes": int(rep["bytes"]), "layers": info, "points_zoom": first if lod else pz, "source_layer": name,
             "zmin": min(i["minzoom"] for i in info.values()), "zmax": max(i["maxzoom"] for i in info.values()), "notes": notes, **({"lod": lod} if lod else {})}
+
+
+def first_zoom(col: dict, kind: str, zmin: int, zmax: int) -> int:
+    """The zoom a layer's tiles would start at (tiles_out.dense_minzoom), without writing them."""
+    import tiles_out as to
+    return int(to.dense_minzoom(gk.measure(collection_gdf(col), "EPSG:3857"), kind, zmin, zmax)[0])
 
 
 def b64_file(path) -> str:

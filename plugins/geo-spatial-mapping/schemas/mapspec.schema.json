@@ -4285,7 +4285,7 @@
             ]
           },
           "popup": {
-            "description": "a web page's popup for the layer: false for none, or {title: a column, fields: [columns, or {field, label}], labels: {column: words}}",
+            "description": "a web page's popup for the layer: false for none, or {title: a column, fields: [columns, or {field, label, unit}], labels: {column: words}}",
             "type": [
               "object",
               "boolean",
@@ -4297,11 +4297,18 @@
                 "type": "string"
               },
               "fields": {
-                "description": "the columns shown, or {field, label}",
+                "description": "the columns shown, or {field, label, unit}",
                 "type": "array"
               },
               "labels": {
                 "description": "{column: the words shown for it}",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "units": {
+                "description": "{column: the unit written after its value}",
                 "type": "object",
                 "additionalProperties": {
                   "type": "string"
@@ -4311,7 +4318,7 @@
             "additionalProperties": false
           },
           "popup_fields": {
-            "description": "the fields a web page's popup shows",
+            "description": "the fields a web page's popup shows: columns, or {field, label, unit}",
             "type": "array",
             "x-column": "value"
           },

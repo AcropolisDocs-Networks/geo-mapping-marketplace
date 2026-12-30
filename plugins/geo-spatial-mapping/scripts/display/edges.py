@@ -6,6 +6,7 @@
     full_mm(l)          the edge where its areas are large
     cells_small(plan, l)  whether a grid's cells are read as dots are
     patches(geoms, extent) how wide a layer's parts are, and how much of the frame they fill
+    heavy_bounds(plan)  says when bounds asked for by width cover the shading under them
     page_px(l)          the widest edge on a page at zoom 0: it doubles with each zoom level up to the layer's own width
 
 An edge has the same width whatever it goes round, so on small areas, thin corridors and a phone's small map it covers the fill it should set off.
@@ -109,7 +110,7 @@ def _say(l) -> str | None:
 
 def cells_small(plan, l) -> bool:
     """Whether a layer is a grid of cells so small on the sheet that a cell's colour is read as a dot's is, not as an area's."""
-    if l.kind != "polygon" or not _cells(l) or l.gdf is None or not len(l.gdf) or plan.extent is None:
+    if l.kind != "polygon" or l.gdf is None or not len(l.gdf) or plan.extent is None or not (_cells(l) or gk.is_grid(l.gdf)):
         return False
     from display import symbols
     return 0 < width_across(l.gdf.geometry.values) * symbols.sheet_frame(plan).scale < limits.get("small_cell_mm")
@@ -151,6 +152,22 @@ def outer_over_inner(plan) -> None:
             break
 
 
+def heavy_bounds(plan) -> None:
+    """MAP-CART-053: bounds over shaded areas whose width the MapSpec asks for, so wide that they cover the shading where the areas are small. The
+    width stays as asked; left to itself it would be thinned."""
+    shaded = [l for l in plan.layers if l.kind == "polygon" and getattr(l, "cls", None) is not None]
+    for l in plan.layers:
+        across = float(getattr(l, "across_mm", 0.0) or 0.0)
+        if not (getattr(l, "outline", False) and _asked(l) and across > 0 and any(x is not l for x in shaded)):
+            continue
+        share = 2 * full_mm(l) / across                    # an edge on each side of an area this wide
+        if share > limits.get("asked_edge_share_max") and not any(f.get("id") == "MAP-CART-053" and f.get("layer") == l.id for f in plan.findings):
+            fits = limits.get("asked_edge_share_max") * across / 2 / 0.3528
+            plan.findings.append({"id": "MAP-CART-053", "severity": "WARN", "layer": l.id, "detail": {"share": round(share, 2), "across_mm": round(across, 2)},
+                                  "message": f"the bounds of '{l.id}' cover about {min(share, 1):.0%} of the shading where its areas are small ({across:.1f} mm across), so the "
+                                             f"colours under them are hard to tell; set symbol.stroke_width to {fits:.2f} or leave it out (the builder thins it)"})
+
+
 def settle(plan) -> None:
     import shapely
     from display import symbols
@@ -179,3 +196,4 @@ def settle(plan) -> None:
         if said:
             l.edge_note = f"layer '{l.id}': {said}"
             l.notes.append(l.edge_note)
+    heavy_bounds(plan)

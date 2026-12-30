@@ -266,7 +266,7 @@ def names_of(path: str) -> list[str] | None:
     if path == "style.pack":
         import map_style
         return [p["id"] for p in map_style.list_packs()]
-    return None
+    return sorted(_palettes().PALETTES) if own_key(path).split(".")[-2:] == ["palette", "name"] else None
 
 
 def words(path: str, layer: bool = False) -> list[str]:
@@ -325,6 +325,23 @@ def settle(path: str, value, layer: bool = False):
     return hit[0] if len(hit) == 1 else value
 
 
+def _palettes():
+    """The lint that holds the palettes' names and knows the person's own."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lints"))
+    import mapspec_lint
+    return mapspec_lint
+
+
+def _not_a_palette(path: str, value) -> str | None:
+    """A palette name the lint would refuse at the draft (MAP-SPEC-003), refused where it is written."""
+    if own_key(path).split(".")[-2:] != ["palette", "name"] and not (own_key(path).endswith("palette") and isinstance(value, dict)):
+        return None
+    name, ml = value.get("name") if isinstance(value, dict) else value, _palettes()
+    if not isinstance(name, str) or name.strip().lower() == "auto" or name in ml.PALETTES or ml._user_palette_known(name):
+        return None
+    return f"palette.name={_say(name)} is not a palette the build has; it is {_listed(name, sorted(ml.PALETTES))}, or a palette of your own"
+
+
 def refusal(path: str, value, layer: bool = False) -> str | None:
     """Why `path: value` cannot be written into a MapSpec, or None. The one answer of `set`, `brief --ask` and compose."""
     bad = unknown_key(path, layer)
@@ -337,7 +354,7 @@ def refusal(path: str, value, layer: bool = False) -> str | None:
     top = nodes[0]
     errs = sorted(_validator(top).iter_errors(value), key=lambda e: (len(list(e.absolute_path)), str(e.message)))
     if not errs:
-        return _not_a_colour(path, value) or (None if layer else _not_a_name(path, value))
+        return _not_a_colour(path, value) or _not_a_palette(path, value) or (None if layer else _not_a_name(path, value))
     if isinstance(value, dict) and _keys(nodes):
         for k, v in value.items():                            # a block: name the key inside it that is wrong
             inner = refusal(f"{path}.{k}", v, layer)

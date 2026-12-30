@@ -66,6 +66,7 @@ PGC = "https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/"
 POLAR = {"arcticdem": {"crs": "EPSG:3413", "origin": -4_000_000.0, "path": "arcticdem/mosaics/v4.1/32m/{t}/{t}_32m_v4.1_dem.tif"},
          "rema": {"crs": "EPSG:3031", "origin": -3_000_000.0, "path": "rema/mosaics/v2.0/32m/{t}/{t}_32m_v2.0_dem.tif"}}
 POLAR_TILE_M = 100_000.0
+POLAR_CELLS = (32.0, 10.0, 2.0)      # the mosaics' own cells: one 100 km tile at 32 and 10 m, four quarters of it (row, column from its lower left corner) at 2 m
 POLAR_MAX_TILES = 64
 # 5.25.17 (run 24, item 71): a whole ice sheet is 1,500 tiles, but each is a COG whose smallest overview is 256 m a cell (about 200 KB), so a
 # window that wide is read from the overviews, in the mosaic's own grid
@@ -229,6 +230,20 @@ def polar_tiles(src: str, bounds) -> list[str]:
     return [f"{r:02d}_{c:02d}" for r in range(max(1, r0), min(POLAR_GRID_MAX, r1) + 1) for c in range(max(1, c0), min(POLAR_GRID_MAX, c1) + 1)]
 
 
+def polar_cell(res_m: float) -> float:
+    """The mosaic to read for cells of `res_m`: the coarsest whose own cell is no larger, else the finest. A map of one mountain was read at 32 m."""
+    return next((c for c in POLAR_CELLS if c <= float(res_m) * 1.05), POLAR_CELLS[-1])
+
+
+def polar_urls(src: str, tile: str, cell: float) -> list[str]:
+    path = PGC + POLAR[src]["path"].format(t=tile)
+    if cell >= 32.0:
+        return [path]
+    folder = path.replace("/32m/", f"/{cell:g}m/")
+    parts = [f"{tile}_{r}_{c}" for r in (1, 2) for c in (1, 2)] if cell < 10.0 else [tile]
+    return [folder.replace(f"/{tile}_32m_", f"/{p}_{cell:g}m_") for p in parts]
+
+
 def polar_index(src: str, opener=None) -> set[str]:
     """The names of the tiles the mosaic holds, from its STAC collection (one 300 KB file): a tile of open sea is never asked for."""
     import json
@@ -348,14 +363,20 @@ def fetch_polar(src: str, bounds, res_m: float, out: Path, *, opener=None, index
         if res_m < POLAR_WIDE_RES_M / 2 and len(tiles) > POLAR_MAX_TILES:
             raise DemSourceError(f"{src}: the window needs {len(tiles)} mosaic tiles; the limit is {POLAR_MAX_TILES} at {res_m:g} m a cell")
         return fetch_polar_wide(src, tiles, res_m, out, opener=opener, index=index)
-    tr, shape, got_m = grid_4326(bounds, max(res_m, 32.0))
+    cell = polar_cell(res_m)
+    tr, shape, got_m = grid_4326(bounds, max(res_m, cell))
     arr = np.full(shape, np.nan)
     reqs, found = [], 0
     for t in tiles:
-        url = PGC + POLAR[src]["path"].format(t=t)
-        n = _warp_into(url, arr, tr, "EPSG:4326", got_m, opener)
-        found += n
-        reqs.append({"url": url, "bytes": 0, "range_reads": True, "found": bool(n)})
+        for c in [c for c in reversed(POLAR_CELLS) if c >= cell]:         # a tile with no file at the finer cell is read at the next one
+            got = 0
+            for url in polar_urls(src, t, c):
+                n = _warp_into(url, arr, tr, "EPSG:4326", got_m, opener)
+                got += n
+                reqs.append({"url": url, "bytes": 0, "range_reads": True, "found": bool(n)})
+            found += got
+            if got:
+                break
     if not found:
         raise DemSourceError(f"{src}: none of the {len(tiles)} mosaic tile(s) for this window exist (open sea, or outside the coverage)")
     return _finish(src, arr, tr, "EPSG:4326", out, got_m, reqs, {"tiles": tiles})

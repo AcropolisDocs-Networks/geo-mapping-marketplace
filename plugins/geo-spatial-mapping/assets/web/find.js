@@ -177,7 +177,7 @@
           node.appendChild(nav);
         }
         node.appendChild(x.popupContent(h.def, h.p));
-        if (!row) outline([h.f || whole(h.def, h.p, h.g)]);
+        if (!row) outline(h.p && h.p._n > 1 && h.def.kind === "polygon" ? [] : [h.f || whole(h.def, h.p, h.g)]);
       };
       say();
       if (!popups) return;

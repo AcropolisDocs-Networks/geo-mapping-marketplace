@@ -22,6 +22,7 @@ import limits
 import map_emphasis
 import map_look
 import map_plan as mp
+from display import waters
 
 TWIN_DE = limits.get("key_delta_e_min")
 PAIR_DE = limits.get("largest_classes_delta_e_min")
@@ -914,6 +915,7 @@ def _colors_taken(plan, layers=None) -> set:
     return used
 
 
+STREAM_WORDS = re.compile(r"^(?!.*\b(paths?|trails?|roads?|routes?|rail(way)?s?|gauges?|crossings?|bridges?)\b).*\b(rivers?|streams?|creeks?|canals?|waterways?|brooks?)\b", re.I)
 COASTLINE_WORDS = re.compile(r"(?<![a-z])coast(?:line|lines)?(?![a-z])", re.I)
 
 
@@ -923,6 +925,28 @@ def is_coastline(l) -> bool:
     src = ly.get("source") or {}
     words = " ".join(str(x or "") for x in (getattr(l, "id", ""), ly.get("title"), src.get("path"), src.get("id")))
     return bool(COASTLINE_WORDS.search(words.replace("_", " ").replace("-", " ").replace(".", " ")))
+
+
+def _said_stream(l) -> str:
+    """The words of a layer (its id, title or source) that say it is running water, or ""."""
+    ly = getattr(l, "spec", None) or {}
+    src = ly.get("source") or {}
+    words = [str(x or "") for x in (getattr(l, "id", ""), ly.get("name"), ly.get("title"), str(src.get("path") or "").rsplit("/", 1)[-1], src.get("id"))]
+    return next((w for w in (re.sub(r"[_.\-/]", " ", w) for w in words if w) if STREAM_WORDS.search(w)), "")
+
+
+def is_stream(l) -> bool:
+    """A line layer that is running water: its id, title or source says rivers or streams, and no other thing on them (a river gauge, a river town)."""
+    return getattr(l, "kind", None) == "line" and bool(_said_stream(l))
+
+
+def is_river_shape(l) -> bool:
+    """An area layer that is a river's own water, drawn from bank to bank: not the basin, the park or the district named for one."""
+    said = _said_stream(l) if getattr(l, "kind", None) == "polygon" else ""
+    return bool(said) and not BY_THE_RIVER.search(said)
+
+
+BY_THE_RIVER = re.compile(r"\b(basins?|catchments?|watersheds?|districts?|zones?|parks?|areas?|council|count(y|ies)|corridors?|buffers?|flood\w*|valleys?|wards?|sites?)\b", re.I)
 
 
 def assign_palette(plan) -> None:
@@ -960,7 +984,7 @@ def assign_palette(plan) -> None:
         to = "fill" if shaded else "stroke" if outline else "color"
         if (l.role not in mp.AUTO_ROLES and not outline) or ly.get("classification") or (_explicit_colors(ly) and not outline):
             continue
-        if outline and (sym.get("stroke") or mp.water_polygons(l)):         # lakes are filled in the water colour
+        if outline and (sym.get("stroke") or mp.water_polygons(l) or waters.ice_polygons(l)):         # lakes are filled in the water colour, glaciers in the ice's
             continue
         pal = palette_of(ly)
         if pal.get("anchor") or pal.get("name") == "brand_neutral":        # the palette's one colour, on an outline's edge or on the mark
@@ -973,6 +997,14 @@ def assign_palette(plan) -> None:
         if l.kind == "line" and not outline and not classic and is_coastline(l):
             ly["symbol"] = dict(sym, color=t["frame"])         # a coastline is ground, drawn and keyed in the ground's coast ink
             plan.notes.append(f"layer '{l.id}' is a coastline and takes the ground's coast colour ({t['frame']}); write symbol.color to change it")
+            continue
+        if l.kind == "line" and not outline and not classic and is_stream(l):
+            ink = waters.water_ink(t)
+            ly["symbol"] = dict(sym, color=ink)                # streams in olive beside lakes in blue read as paths
+            used.add(ink.upper())
+            near.add(ink.upper())
+            given.setdefault("line", set()).add(ink.upper())
+            plan.notes.append(f"layer '{l.id}' is running water and takes the ink of water names ({ink}); write symbol.color to change it")
             continue
         free = [i for i in order if palette[i].upper() not in used]
         far = [i for i in free if room(palette[i], near) >= map_look.CATEGORICAL_FLOOR] if not classic else []

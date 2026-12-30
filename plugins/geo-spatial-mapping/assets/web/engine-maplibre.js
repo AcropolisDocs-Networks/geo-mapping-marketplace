@@ -295,7 +295,7 @@
     // far to step back, so the whole of it is in view once tilted
     var PHONE_PITCH = 40, TALL = 1.2;
     function flat(cv) {
-      var r = gmapView.room(cv, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds);
+      var r = gmapView.room(cv, cfg), l = gmapView.first(cfg, r, gmapView.withLabels(cfg, data, cfg.bounds));
       gmapView.clear(r, cfg, data, l.box, l.label);
       var o = gmapView.opening(l.box, r, [Math.max(1, cfg.minZoom), cfg.maxZoom]);
       return { center: o.center, zoom: o.zoom - 1 };
@@ -1067,8 +1067,43 @@
     E.isLayerVisible = function (id) { return !!vis[id]; };
     // a name cut by the map's edge, or half under the key, the sheet or a button, is not shown: a reader takes 'eham' for a name
     // A town whose name would be cut on the right of its dot takes it on the left, and the other way round; a district's stays on its middle there.
-    var cutNow = "", WIDE = { hood: 4.3, admin: 4.8, capital: 4.8, country: 5.2 };
-    function wholeNames() {
+    var cutNow = "", cutData = {}, WIDE = { hood: 4.3, admin: 4.8, capital: 4.8, country: 5.2 };
+    function wholeNames() { wholeLabels(); wholePlaces(); }
+    // the names of the data's own points the same way: a peak's stood cut at the edge of a phone, and behind the title of a video
+    function wholeLabels() {
+      if (!map || !style) return;
+      var cv = map.getContainer(), w = cv.clientWidth, h = cv.clientHeight, boxes = gmapView.over(cv);
+      (cfg.featureLabels || []).forEach(function (fl) {
+        var l = style.layers.filter(function (x) { return x.id === fl.layer + "--sym" && x.type === "symbol" && (x.layout || {})["text-variable-anchor"] && map.getLayer(x.id); })[0];
+        var fs = (data[fl.layer] || {}).features || [];
+        if (!l || !fs.length || fs.length > MOST_LABELS || (l.layout || {})["icon-image"]) return;
+        var gone = {}, turn = {}, keep = {};
+        fs.forEach(function (f) {
+          var g = f.geometry, words = f.properties && f.properties[fl.field] != null ? String(f.properties[fl.field]) : "";
+          if (!g || g.type !== "Point" || !words) return;
+          var q = map.project(g.coordinates), n = Math.min(words.length, 12), wide = 6.6 * Math.max(n, Math.ceil(words.length / Math.max(1, Math.ceil(words.length / 14)))) + 9;
+          function out(a, b) { return gmapView.cut({ left: a, right: b, top: q.y - 9, bottom: q.y + 9 }, w, h, boxes); }
+          if (q.x < -wide || q.x > w + wide || q.y < -20 || q.y > h + 20) return;
+          var r = out(q.x, q.x + wide), s = out(q.x - wide, q.x);
+          if (r && s) gone[words] = 1; else if (r) turn[words] = 1; else if (s) keep[words] = 1;
+        });
+        var a = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), key = [a, left, right].map(function (v) { return v.join("|"); }).join("||");
+        if (key === (cutData[l.id] || "||||")) return;
+        cutData[l.id] = key;
+        var gap = l.layout["text-radial-offset"], d = typeof gap === "number" ? gap : 1, k = 0.7 * d;
+        var to = { left: [d, 0], right: [-d, 0], top: [0, d], bottom: [0, -d], "top-left": [k, k], "top-right": [-k, k], "bottom-left": [k, -k], "bottom-right": [-k, -k] };
+        var at = l.layout["text-variable-anchor"].reduce(function (v, w1) { return v.concat([w1, to[w1]]); }, []);
+        var get = ["to-string", ["get", fl.field]], no = ["!", ["in", get, ["literal", a]]];
+        maps.forEach(function (m) {
+          if (!m.getLayer(l.id)) return;
+          m.setFilter(l.id, a.length ? (l.filter ? ["all", l.filter, no] : no) : (l.filter || null));
+          m.setLayoutProperty(l.id, "text-variable-anchor-offset", left.length + right.length ? ["case", ["in", get, ["literal", left]], ["literal", only(at, /right$/)],
+            ["in", get, ["literal", right]], ["literal", only(at, /left$/)], ["literal", at]] : undefined);
+        });
+      });
+    }
+    var MOST_LABELS = 400;
+    function wholePlaces() {
       if (!map || !style || !cfg.names) return;
       var ids = style.layers.filter(function (l) { return (l.metadata || {})["gm:role"] === "names" && l.type === "symbol" && map.getLayer(l.id); });
       if (!ids.length) return;

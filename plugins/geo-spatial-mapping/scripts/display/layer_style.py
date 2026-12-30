@@ -12,12 +12,13 @@ import re
 
 import numpy as np
 
+import geom as gk
 import gmap_common as gc
 import limits
 import map_emphasis
 import map_look
 import map_plan as mp
-from display import class_colours, classes, symbols
+from display import class_colours, classes, symbols, waters
 from display import key as mapkey
 from prop_scale import PT_MM
 
@@ -167,6 +168,14 @@ def width_units(sym: dict, kind: str | None) -> str | None:
 
 
 # ------------------------------------------------------------------------------------------------------------- areas
+def _on_relief(plan) -> bool:
+    import map_raster
+    try:
+        return bool(map_raster.terrain_wanted(plan.spec or {})[0])
+    except Exception:  # noqa: BLE001 - a spec with no terrain to ask about
+        return False
+
+
 def areas(plan, l) -> None:
     """An area layer: a fill with its edge, or an edge alone where the layer names no fill and has no classes."""
     t, ly, sym = plan.tokens, l.spec, l.symbol
@@ -176,7 +185,11 @@ def areas(plan, l) -> None:
     if outline and mp.water_polygons(l) and not given.get("stroke") and str(given.get("fill", "")).lower() != "none":
         outline = False                            # lakes with no fill are filled in the water colour, solid, and keyed so
         sym["_fill"], sym["opacity"] = t["water"], 1.0
-        sym.setdefault("_stroke", t["water"])
+        sym.setdefault("_stroke", waters.water_ink(t) if _on_relief(plan) else t["water"])          # pale water on pale relief is held by its shore
+    if outline and waters.ice_polygons(l) and not given.get("stroke") and str(given.get("fill", "")).lower() != "none":
+        outline = False                            # glaciers in the brand's navy read as deep lakes, as an outline as a border
+        sym["_fill"], sym["opacity"] = map_look.ice(t["water"], 2, map_look.ground_kind(t))[0], 1.0
+        sym.setdefault("_stroke", waters.water_ink(t))
     if l.role == "context":
         own = (ly.get("symbol") or {}).get("fill")
         if str(own or "").lower() == "none" or (not own and not mp.water_polygons(l) and mp.data_raster_in(plan.spec)):
@@ -216,9 +229,71 @@ def areas(plan, l) -> None:
         if "stroke_width" not in sym:
             l.stroke_w_mm = map_look.POLYGON_EDGE_MM
         nested_solid(l)
+    elif not classic and getattr(l.cls, "kind", "") == "categorical" and not l.wedge_info:
+        inner = classes.nested_categories(l)
+        if inner is not None:
+            says_nested(l, inner)
     if l.role == "polygons" and l.cls is None:
         mapkey.of_symbol(plan, l)
         _says_unfilled(plan, l, outline)
+
+
+def says_nested(l, inner: int) -> None:
+    """The key says which category is drawn over the others it lies in: where 5G is, LTE is too, and the map shows only 5G."""
+    name = str((l.cls.labels or [None] * (inner + 1))[inner] or "")
+    if l.legend_block is not None and not l.legend_block.get("note") and name:
+        l.legend_block["note"] = f"{name} areas lie within the others and are drawn on top"
+
+
+def says_blank(l) -> None:
+    """The key of a grid with holes in it says what a hole is: a cell nobody lives in, or with too few measurements, is left out of the data, and
+    showed as a white cell beside a nearly white lowest class."""
+    b = l.legend_block
+    if not b or b.get("note") or getattr(l, "cls", None) is None or l.kind != "polygon" or l.gdf is None or not gk.is_grid(l.gdf):
+        return
+    if any(i.get("nodata") for i in b.get("items") or []) or not gk.cells_missing(l.gdf):
+        return
+    b["note"] = "Blank cells have no value"
+
+
+LOWER_IS_BETTER = re.compile(r"\b(latency|ping|jitter|packet loss|response times?|round[- ]trip times?|outage (?:hours|minutes))\b", re.I)
+
+
+def and_said(note: str | None, words: str) -> str:
+    """The key's note with one more thing said after it: one line, so only its first word has a capital."""
+    return f"{note}; {words[:1].lower()}{words[1:]}" if note else words
+
+
+def says_which_way(l) -> None:
+    """The key of a measure where less is better says so: on a map of latency beside maps of speed, the dark class was read as the good one."""
+    b = l.legend_block
+    if not b or getattr(l, "cls", None) is None or getattr(l.cls, "kind", "") == "categorical" or l.palette_kind != "sequential":
+        return
+    said = " ".join(str(b.get(k) or "") for k in ("title", "note"))
+    if LOWER_IS_BETTER.search(said) and "better" not in said.lower():
+        b["note"] = and_said(b.get("note"), "Lower is better")
+
+
+SAMPLES = re.compile(r"^(?:n_?|num_?|number_of_|count_)?(tests?|samples?|observations?|measurements?|readings?|respondents?|responses?)(?:_?(?:n|count|total))?$", re.I)
+
+
+def says_how_many(l) -> None:
+    """The key of a grid of measurements says how much stands behind a cell, from the count its data carries: a cell of one speed test and one of
+    five hundred are drawn alike, and nothing on the map said so."""
+    b, few = l.legend_block, limits.get("samples_few")
+    if not b or getattr(l, "cls", None) is None or l.kind != "polygon" or l.gdf is None or not gk.is_grid(l.gdf):
+        return
+    got = next(((c, m) for c in l.gdf.columns if (m := SAMPLES.match(str(c))) and c != l.spec.get("value_field") and l.gdf[c].dtype.kind in "iuf"), None)
+    said = " ".join(str(b.get(k) or "") for k in ("title", "note")).lower()
+    if got is None or not (n := l.gdf[got[0]].dropna()).size:
+        return
+    word = got[1].group(1).lower().rstrip("s")
+    if word in said:
+        return
+    half, least = int(n.median()), int(n.min())
+    words = f"Half of the cells rest on {half} {word}{'' if half == 1 else 's'} or fewer" if 1 <= half < few else f"At least {least:,} {word}s in each cell" if least >= 2 else ""
+    if words:
+        b["note"] = and_said(b.get("note"), words)
 
 
 def nested_solid(l) -> None:
@@ -237,9 +312,7 @@ def nested_solid(l) -> None:
     order = np.argsort(at == inner, kind="stable")
     l.gdf = l.gdf.iloc[order].reset_index(drop=True)
     l.cls.assigned = at[order]
-    name = str((l.cls.labels or [None] * (inner + 1))[inner] or "")
-    if l.legend_block is not None and not l.legend_block.get("note") and name:
-        l.legend_block["note"] = f"{name} areas lie within the others and are drawn on top"
+    says_nested(l, inner)
     l.notes.append("its categories lie one inside another, so they are drawn nearly solid with a thin edge (not see-through), the inner on top")
 
 

@@ -3,7 +3,7 @@
    Zoom numbers are the page's own (256-pixel tiles). */
 (function () {
   "use strict";
-  var GROUP = 26, MARK = 5, PHONE = 640, PHONE_MARGIN = 12, FULL = 900, LEAST = 0.6, STEPS = 3, NEAR_OUT = 0.3;
+  var GROUP = 26, MARK = 5, PHONE = 640, PHONE_MARGIN = 12, FULL = 900, LEAST = 0.6, STEPS = 3, NEAR_OUT = 0.3, STRIP = 0.5;
 
   function mercY(lat) { var s = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); }
   function latOf(y) { return (2 * Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) - Math.PI / 2) * 180 / Math.PI; }
@@ -54,6 +54,15 @@
     var cx = (x0 + x1) / 2 + within((room.right - room.left) / 2 + aside, room.w - px * (x1 - x0)) / px;
     var cy = (y0 + y1) / 2 + within((room.bottom - room.top) / 2, room.h - px * (y1 - y0)) / px;
     return { zoom: z, center: [cx * 360 - 180, latOf(cy)] };
+  }
+
+  // A phone opens nearer to a wide map whose data is a strip across its middle: on the part that holds nearly all of it (cfg.phoneBounds). The
+  // home button shows the whole of it.
+  function first(cfg, room, l) {
+    var p = cfg.phoneBounds, b = l.box;
+    if (!p || !room.phone || api.whole) return l;
+    var wide = (b[2] - b[0]) / 360, high = mercY(b[1]) - mercY(b[3]), aw = room.w - room.left - room.right, ah = room.h - room.top - room.bottom;
+    return high / wide * aw < STRIP * ah ? { box: p, label: 0 } : l;
   }
 
   // A point's name runs to the right of it: a labelled point near the box's right edge asks for that much more margin there, and one just
@@ -153,6 +162,7 @@
     });
     var h = sheet(el);
     if (h) out.push({ left: 0, top: el.clientHeight - h, right: el.clientWidth, bottom: el.clientHeight });
+    if (!sel && window.__gmOver) out = out.concat(window.__gmOver);      // what a video draws over its frames
     return out;
   }
   function cut(b, w, h, boxes) {
@@ -177,6 +187,6 @@
   }
 
   // `asked` is the box the page last opened on, for its own state (window.__gmap.state()); null after a view given as a centre and a zoom.
-  var api = { room: room, opening: opening, withLabels: withLabels, clear: clear, marks: marks, over: over, cut: cut, ground: ground, asked: null };
+  var api = { room: room, opening: opening, withLabels: withLabels, first: first, whole: false, clear: clear, marks: marks, over: over, cut: cut, ground: ground, asked: null };
   window.gmapView = api;
 })();

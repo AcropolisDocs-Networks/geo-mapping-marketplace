@@ -158,3 +158,18 @@ def join(plan, cfg, names_col: dict, names_stats: dict, label_by_layer: dict, fi
     if fit_names:
         names_col.setdefault("features", []).extend(fit_names)
         names_stats["on"] = True
+
+
+def nameless(l, labelled: str | None) -> list[dict]:
+    """A page of a few named places says that their names are only in the click: seventeen summits stood on a page about one mountain, none of
+    them named, and no finding spoke of it."""
+    import webmap as wm
+    if labelled or l.kind != "point" or l.role not in ("points", "proportional") or (l.spec or {}).get("visible", True) is False:
+        return []
+    if l.gdf is None or not 1 < len(l.gdf) <= wm.STRONG_LABEL_MAX:
+        return []
+    col = next((c for c in l.gdf.columns if str(c).lower() == "name"), None)
+    if col is None or l.gdf[col].dropna().astype(str).str.strip().replace("", None).dropna().nunique() < 0.8 * len(l.gdf):
+        return []
+    return [wm.finding("MAP-WEB-052", "INFO", f"layer '{l.id}' has {len(l.gdf)} places with names and the page shows them only on a click; to write them on the map: "
+                    f'gmap.py set \'labels=[{{"layer": "{l.id}", "field": "{col}"}}]\'', {"layer": l.id, "field": str(col)})]

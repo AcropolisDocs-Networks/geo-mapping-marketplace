@@ -37,6 +37,7 @@ rules:
   MAP-CART-045: {media: [print], advises: {elements.title.position: set}, person: true}
   MAP-CART-048: {advises: {symbol.color: set}}
   MAP-CART-050: {advises: {chart.size.max_mm: down}}
+  MAP-CART-053: {advises: {symbol.stroke_width: down}}
   MAP-CRS-003: {media: [print]}
   MAP-LOC-005: {advises: {names.script: latin}}
   MAP-OUT-012: {media: [print]}

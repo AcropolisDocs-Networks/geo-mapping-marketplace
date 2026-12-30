@@ -1739,14 +1739,15 @@ def ground_over_layer(plan: mp.Plan, frame: lo.Frame, l, piece) -> str:
     if not piece.picture:
         geoms, keep = to_sheet(l.gdf, frame, True)
         own = np.asarray([geoms[i] for i in np.flatnonzero(keep) if geoms[i] is not None and not geoms[i].is_empty], dtype=object)
-        over = shapely.union_all(shapely.make_valid(own)) if len(own) else shapely.Polygon()
-        shapely.prepare(over)
+        over = shapely.STRtree(shapely.make_valid(own))
 
     def within(gs, dim: int) -> list:
         gs = [g for g in gs if g is not None and not g.is_empty]
         if over is None or not gs:
             return gs
-        cut = shapely.intersection(shapely.make_valid(np.asarray(gs, dtype=object)), over)
+        gs = shapely.make_valid(np.asarray(gs, dtype=object))
+        hit = np.unique(over.query(gs, predicate="intersects")[1])          # joined where a lake or a border meets them, not all 184,741 of a country
+        cut = shapely.intersection(gs, shapely.union_all(over.geometries[hit]) if len(hit) else shapely.Polygon())
         return [g for g in (gk.of_dim(x, dim) for x in cut) if g is not None and not g.is_empty]
     out = []
     for b in plan.basemap:
@@ -2138,6 +2139,15 @@ def region_spills_box(ext_cfg: dict, region_geom) -> bool:
         return False
 
 
+def plan_lead(plan) -> np.ndarray:
+    """What the map is about, piece by piece: the features it lights, else its points and the layers that carry a value."""
+    lead = [np.asarray(l.gdf.geometry.values, dtype=object)[np.asarray(l.highlight, dtype=bool)] for l in plan.layers
+            if l.gdf is not None and getattr(l, "highlight", None) is not None and np.asarray(l.highlight, dtype=bool).any()]
+    lead = lead or [np.asarray(l.gdf.geometry.values, dtype=object) for l in plan.layers
+                    if l.gdf is not None and l.role not in ("context", "labels", "contour") and (l.role in ("points", "sites") or l.spec.get("value_field"))]
+    return lo.layout_parts(np.concatenate(lead)) if lead else np.array([], dtype=object)
+
+
 LOCATOR_CLEAR_MIN = 0.92           # how much of its size a map gives up for a locator and a key that are both off its region
 CLEAR_MOVE_MAX_MM = 20.0          # the furthest a map is moved to clear a corner of its region that is within the cover limit
 
@@ -2292,6 +2302,9 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
 
     def _bbox_mm(fr) -> tuple:
         x0, y0, x1, y1 = (float(v) for v in plan.extent)
+        if detail_try and detail_try["k"]:                # the window the inset shows stays whole on the sheet: its outline ran out over the frame's edge
+            win = detail_try["window"]
+            x0, y0, x1, y1 = min(x0, win[0]), min(y0, win[1]), max(x1, win[2]), max(y1, win[3])
         mx, my = fr.to_mm([x0, x1], [y0, y1])
         return (float(min(mx)), float(min(my)), float(max(mx)), float(max(my)))
 
@@ -2320,6 +2333,10 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         c1 = evaluate(reserve, (po["dx"], po["dy"])) if (po["dx"] or po["dy"]) else c0
         if c1["err"]:
             c1 = c0
+        if c1 is not c0:
+            mid = lo.level(c0["base"], _bbox_mm(c0["base"]), c1["pan"], c1["counted"], c1["fgrid"], fit_limit, c0["room"])
+            c2 = evaluate(reserve, mid) if mid else c1
+            c1 = c1 if c2["err"] or c2["fcover"] > max(fit_limit, c1["fcover"]) else c2
         if c1["fcover"] > fit_limit:
             _slide(c1)
         c1["fcover_before"] = c0["fcover"]
@@ -2566,6 +2583,11 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             side = "under" if not best["placed"]["legend"]["corner"].startswith("lower") else "above"
             rep.setdefault("notes", []).append(f"locator: moved {side} the legend, because in its corner (lower right) it would have covered "
                                                f"{inset_cover:.0%} of the data; there it covers none")
+        elif too_much and lo.window_on_more(best["occ"]) and inset_cover <= lo.WINDOW_LOCATOR_COVER and \
+                not lo.hides_a_part(best["frame"], plan_lead(plan), best["placed"]["inset"]["rect"]):
+            # a mountain's glaciers, lakes and trails fill the sheet to its edges at any size, so no corner is clear of them: the locator, the only
+            # thing that says where the mountain is, was left off. It stays over the ground of the map as long as it hides nothing the map is about
+            rep["locator_over_window"] = round(inset_cover, 3)
         elif too_much:
             inset_try.update(corner=lo.default_corner("inset_map"), drop=True)
             best = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
@@ -3392,6 +3414,9 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
         n_in = n_under = 0
         if not classic_:
             n0_ = len(cands)
+            for c in cands:                               # two names at one dot: only the one the inset leaves out
+                if len(parts_ := str(c.text).split(" · ")) > 1:
+                    c.text = " · ".join([x for x in parts_ if not _in_detail(plan, c.x, c.y, x)] or parts_[:1])
             cands = [c for c in cands if not _in_detail(plan, c.x, c.y, c.text)]
             n_in = n0_ - len(cands)
             # 5.29.0 (first pass 36-37): a dot under the key or an inset cannot be seen, and its name beside the box pointed at nothing
@@ -3435,6 +3460,8 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                     n_st = len(done_st)
                     stats["layers"][l.id]["stacked"] = n_st
                     stats["layers"][l.id]["dropped_collision"] -= n_st
+                    set_ = {str(c.text) for c in done_st}   # named in the column: on the map after all
+                    stats["layers"][l.id]["dropped_texts"] = [x for x in stats["layers"][l.id]["dropped_texts"] if str(x) not in set_]
                     said.extend((name_key(c.text), float("nan"), float("nan")) for c in done_st)
             # 0.15.0: a leader line for a label with no room beside its symbol
             if single_:
@@ -3659,16 +3686,24 @@ def _with_local_towns(plan, places, window, tier: dict, cfg: dict, about, stats:
     return gpd.GeoDataFrame(pd.concat([places, new], ignore_index=True), geometry=places.geometry.name, crs=plan.crs), set(new["name"])
 
 
-def _place_musts(cands: list, res, map_rect, taken: list, size: float, floor: float, symbols_: list, cost) -> None:
+def _place_musts(cands: list, res, map_rect, taken: list, size: float, floor: float, symbols_: list, cost, few: list = (), words: str = "") -> None:
     """5.29.0: a place the map may not leave out (its capital, its largest towns, one the words name) that found no free ground stands on the
-    data, on its halo, clear of the other names; `res` is given it."""
+    data, on its halo, clear of the other names; `res` is given it. `few`: the symbols of the layers that are no crowd, each one a thing the map
+    shows: only a place the map's own `words` name may stand on them ("Holborn" hid two of London's 46 venues)."""
     got = {id(p.style) for p in res.placed}
     left = [c for c in cands if c.priority >= MUST_PRIORITY and id(c.style) not in got]
     if not left:
         return
     marks_ = {id(r) for r in symbols_}
     names_ = [r for r in taken if id(r) not in marks_] + [p.rect.grown(le.PAD_MM) for p in res.placed]
-    more = le.place(left, map_rect, names_, size, 400, floor, cost=cost)
+    more = le.place(left, map_rect, [*names_, *few], size, 400, floor, cost=cost)
+    if few and len(more.placed) < len(left):                    # then at the edge of a symbol, its middle in view: Glasgow stood among its hospitals
+        rest = [c for c in left if id(c.style) not in {id(p.style) for p in more.placed}]
+        core = [r.grown(-min(r.x1 - r.x0, r.y1 - r.y0) / 4) for r in few]
+        more.placed = [*more.placed, *le.place(rest, map_rect, [*names_, *core, *(p.rect.grown(le.PAD_MM) for p in more.placed)], size, 400, floor, cost=cost).placed]
+    said = [c for c in left if few and words and id(c.style) not in {id(p.style) for p in more.placed} and _said_in(str(c.text), words)]
+    if said:
+        more.placed = [*more.placed, *le.place(said, map_rect, names_ + [p.rect.grown(le.PAD_MM) for p in more.placed], size, 400, floor, cost=cost).placed]
     res.placed = list(res.placed) + list(more.placed)
     got_ = {p.text for p in more.placed}
     res.dropped_texts = [x for x in res.dropped_texts if x not in got_]
@@ -5588,6 +5623,16 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             if sides_:
                 groups = {k: [c for c in cs if id(c) not in sides_] for k, cs in groups.items()}
                 pstats["a_side_of_one_named"] = len(sides_)
+        if modern:
+            # a town whose dot lies under a name or an element already on the sheet is not one of its places: Streatham's dot stood inside "Methodist
+            # Central Hall", and its own name beside it
+            marks_ = {id(r) for r in point_obstacles}
+            lettered = le.RectIndex([r for r in taken if id(r) not in marks_])
+            hid = {id(c) for cs in groups.values() for c in cs if c.priority < MUST_PRIORITY
+                   and lettered.hits(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))}
+            if hid:
+                groups = {k: [c for c in cs if id(c) not in hid] for k, cs in groups.items()}
+                pstats["dot_under_a_name"] = len(hid)
         for cands in groups.values():                           # every place's dot is kept clear of other names, named or not
             for c in cands:
                 taken.append(Rect(c.x - c.radius, c.y - c.radius, c.x + c.radius, c.y + c.radius))
@@ -5647,7 +5692,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 pstats["outside_left_out"] = pstats.get("outside_left_out", 0) + len(res.placed) - room_
                 res.placed = res.placed[:room_]
             if modern:
-                _place_musts(cands, res, map_rect, taken, size, floor, point_obstacles, data_cost)
+                _place_musts(cands, res, map_rect, taken, size, floor, point_obstacles, data_cost, getattr(plan, "_sparse_point_obstacles", []), cfg.get("_message") or "")
             if res.dropped_lines and cfg.get("_message"):
                 # 5.25.6 (run 14 item 38): a place the message names ("most of Paris") is named over the lines, on its halo
                 said = [c for c in cands if str(c.text) in set(res.dropped_lines) and _said_in(str(c.text), cfg["_message"])]

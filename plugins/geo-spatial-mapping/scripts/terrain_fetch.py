@@ -633,6 +633,15 @@ def said_as_served(out: dict, asked: str) -> dict:
     return out
 
 
+def stood_in(out: dict, asked: str) -> str:
+    """The title of the source read in the place of the one asked for by name; "" when the asked one was read, or none was named."""
+    rec = out.get("record") or {}
+    if not rec.get("fallback_from") or asked == "auto":
+        return ""
+    read = [x.get("source") for x in rec.get("sources") or []] or [rec.get("source")]
+    return " and ".join(str(source_info(r).get("title") or r) for r in read)
+
+
 def land_share(sid: str, b) -> float:
     """The share of the window's land a source covers: the sea round a pole or an island is not missed."""
     import capability

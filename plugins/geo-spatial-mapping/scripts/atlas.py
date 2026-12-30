@@ -39,6 +39,7 @@ Findings
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import json
 import re
@@ -114,6 +115,7 @@ def norm_options(opt: dict) -> dict:
     cum = _flag(o.get("cumulative"), False)
     planned = _flag(o.get("planned"), cum)
     return {"layer": o.get("layer"), "field": o.get("field"), "values": vals, "mode": mode, "max_maps": min(mx, HARD_MAX),
+            "pages": int(o["pages"]) if o.get("pages") else None,
             "shared_classes": o.get("shared_classes") is not False, "index_page": o.get("index_page") is not False,
             # 5.11.0 (C14): title_value false keeps the map's own title on every page; subtitle puts the value in the subtitle
             "title": o.get("title") or ("{title}" if by == "time" or _title_value(o) != "title" else "{title}, {value}"),
@@ -179,6 +181,10 @@ def _value_in_subtitle(title: dict, o: dict, value) -> None:
 def discover(spec_path, opt: dict) -> dict:
     """Read the data the plan would draw and decide the values and, for shared classes, the edges. Changes nothing."""
     d = _discover(spec_path, opt)
+    n = d["options"].get("pages")
+    if n and len(d["values"]) > n:              # the first pages alone, in the classes and the frame of the whole atlas
+        d["values"] = d["values"][:n]
+        d["counts"] = {v: c for v, c in d["counts"].items() if v in d["values"]}
     _job_tiles(spec_path, d)
     return d
 
@@ -260,6 +266,11 @@ def _discover(spec_path, opt: dict) -> dict:
         return _discover_time(plan, lay, o)
     if o["by"] in SPATIAL_BY:
         return _discover_units(plan, lay, o)
+    if not o["field"] and not o["values"] and not (opt or {}).get("by") and lay.spec.get("time_field"):
+        o.update(by="time", title=(opt or {}).get("title") or "{title}")        # the layer says how it is stepped through: a page per period
+        d = _discover_time(plan, lay, o)
+        d["findings"].append(finding("MAP-ATL-009", "INFO", f"one page per {d['time']['word']} of '{lay.spec['time_field']}', the layer's time_field (as --by time); field= pages by another column"))
+        return d
     if not o["field"] or o["field"] not in g.columns:
         cols = ", ".join(c for c in g.columns if c != g.geometry.name)
         raise AtlasError(f"say which column to iterate with field= (columns of '{lay.id}': {cols})")
@@ -1623,34 +1634,38 @@ def _no_other_sheet(f: dict, one_frame: bool = False) -> str:
 
 def build_all(spec_path, disc: dict, maps: list[dict], work: Path, formats: list[str], *, brand=None, template=None, http=None) -> list[dict]:
     import build_map as bm
+    import label_engine
     import map_plan as mp
     results = []
     pre = prefetch_imagery(maps, template=template, http=http)          # 5.14.0: the pages' picture read once
     fmts = list(dict.fromkeys(["pdf"] + [f for f in formats if f in ("pdf", "png", "svg", "geopdf", "geotiff")]))     # 0.26.0: georeferenced pages too
     one_frame = len(maps) > 1 and len({json.dumps(gc.load_mapspec(Path(m["spec"])).get("extent"), sort_keys=True, default=str) for m in maps}) == 1
-    for i, m in enumerate(maps, 1):
-        budget.progress(f"page {i} of {len(maps)}: {m['value']}")
-        d = work / "maps" / m["slug"]
-        try:
-            res = bm.build(m["spec"], str(d), fmts, brand=brand, template=template, strict=False, keep=True)
-        except mp.PlanError as ex:
-            results.append({**m, "ok": False, "files": [], "findings": [finding("MAP-ATL-005", "BLOCK", f"[{m['value']}] cannot be built: {' '.join(x.strip() for x in str(ex).splitlines() if x.strip())[:300]}")], "objects": None})
-            continue
-        obj = res.pop("_objects", None)
-        fs = []
-        for f in res["findings"]:
-            g = dict(f)
-            if disc["options"]["mode"] == "focus" and f["id"] == "MAP-CART-009" and "cut by the frame" in f["message"]:
-                g["severity"] = "INFO"                  # a focus map is framed on a few features; the rest are context on purpose
-            g["message"] = f"[{m['value']}] {_no_other_sheet(f, one_frame)}"
-            fs.append(g)
-        ok = not res["blocked"]
-        results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit"),
-                        "legend_place": (res.get("report") or {}).get("legend_place"), **page_record(res)})
-    if pre and results:
-        results[0]["findings"] = pre + results[0]["findings"]
-    out = share_fit(results, work, fmts, brand=brand, template=template)
-    out = share_legend(out, work, fmts, brand=brand, template=template)
+    with (label_engine.steady() if one_frame else contextlib.nullcontext()) as names:
+        for i, m in enumerate(maps, 1):
+            budget.progress(f"page {i} of {len(maps)}: {m['value']}")
+            d = work / "maps" / m["slug"]
+            try:
+                res = bm.build(m["spec"], str(d), fmts, brand=brand, template=template, strict=False, keep=True)
+            except mp.PlanError as ex:
+                results.append({**m, "ok": False, "files": [], "findings": [finding("MAP-ATL-005", "BLOCK", f"[{m['value']}] cannot be built: {' '.join(x.strip() for x in str(ex).splitlines() if x.strip())[:300]}")], "objects": None})
+                continue
+            if names is not None:
+                names.page()
+            obj = res.pop("_objects", None)
+            fs = []
+            for f in res["findings"]:
+                g = dict(f)
+                if disc["options"]["mode"] == "focus" and f["id"] == "MAP-CART-009" and "cut by the frame" in f["message"]:
+                    g["severity"] = "INFO"                  # a focus map is framed on a few features; the rest are context on purpose
+                g["message"] = f"[{m['value']}] {_no_other_sheet(f, one_frame)}"
+                fs.append(g)
+            ok = not res["blocked"]
+            results.append({**m, "ok": ok, "files": res["files"], "findings": fs, "objects": obj, "stem": res["stem"], "fit": (res.get("report") or {}).get("fit"),
+                            "legend_place": (res.get("report") or {}).get("legend_place"), **page_record(res)})
+        if pre and results:
+            results[0]["findings"] = pre + results[0]["findings"]
+        out = share_fit(results, work, fmts, brand=brand, template=template)
+        out = share_legend(out, work, fmts, brand=brand, template=template)
     nodata_note(out, disc)
     # 5.24.0 (spec one-contract W1; audits RM-01, RM-16, PS-21): the pages of this run, for the atlas's own record (atlas.build reads them
     # after the pipeline returns; the pipeline's stages call this module, so the run is kept here and not in the pipeline's context)
@@ -2074,11 +2089,12 @@ def main(argv=None) -> int:
     ap.add_argument("--mode", default="filter")
     ap.add_argument("--values", help="the values to map, parted by commas; by semicolons when a value holds a comma")
     ap.add_argument("--max-maps", type=int, default=DEFAULT_MAX)
+    ap.add_argument("--pages", type=int, help="only the first N pages, in the whole atlas's classes and frame (the road's draft)")
     ap.add_argument("--out")
     ap.add_argument("--formats", default="pdf")
     ap.add_argument("--no-shared-classes", action="store_true")
     ap.add_argument("--no-index", action="store_true")
-    ap.add_argument("--by", default="field", choices=["field", "time", "admin1", "admin2", "regions", "h3"],
+    ap.add_argument("--by", default=None, choices=["field", "time", "admin1", "admin2", "regions", "h3"],
                     help="time: one map per period of the layer's time_field (M15); admin1, admin2, regions, h3: one map per area (3.1.0)")
     ap.add_argument("--region", help="by admin1|admin2|h3: the region to divide (a place or admin codes); default the MapSpec's region: block")
     ap.add_argument("--resolution", type=int, default=4, help="by h3: the cell resolution of the pages")
@@ -2113,7 +2129,7 @@ def main(argv=None) -> int:
                     "so it never replaces a finished atlas's record")
     a = ap.parse_args(argv)
     budget.arm("atlas" if a.op == "build" else "op", a.spec)
-    opt = {"layer": a.layer, "field": a.field, "mode": a.mode, "values": a.values, "max_maps": a.max_maps,
+    opt = {"layer": a.layer, "field": a.field, "mode": a.mode, "values": a.values, "max_maps": a.max_maps, "pages": a.pages,
            "shared_classes": False if a.no_shared_classes else True, "index_page": False if a.no_index else True,
            "by": a.by, "unit": a.unit, "cumulative": a.cumulative, **({"planned": False} if a.no_planned else {}), **({"animate": a.animate} if a.animate else {}),
            **({"region": a.region} if a.region else {}), "resolution": a.resolution,

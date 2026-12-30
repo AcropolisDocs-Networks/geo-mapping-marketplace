@@ -491,6 +491,16 @@ def covered_fraction(frame: Frame, occ: np.ndarray | None, rects: list[Rect]) ->
     return float((mask & occ).sum() / occ.sum())
 
 
+def window_on_more(occ: np.ndarray | None) -> bool:
+    """The data runs on past every side of the map: some of the cells along each edge of its frame hold it (WINDOW_EDGE_SHARE). Such a map
+    is a window onto more: made smaller it only shows more of it, and no corner comes clear."""
+    if occ is None or min(occ.shape) < 4:
+        return False
+    return all(float(np.asarray(e, dtype=bool).mean()) >= WINDOW_EDGE_SHARE for e in (occ[0], occ[-1], occ[:, 0], occ[:, -1]))
+
+
+WINDOW_EDGE_SHARE = _limits.get("window_edge_share")
+WINDOW_LOCATOR_COVER = _limits.get("window_locator_cover_max")
 HIDDEN_PART_SHARE = 0.5     # 5.25.11 (run 18, item 52 issue 16): a part of the data at least this much under a box is hidden by it
 
 
@@ -548,6 +558,9 @@ def _stacked(area: Rect, corner: str, w: float, h: float, blockers: list[Rect], 
     return out
 
 
+CLEAR_ROOM_MM = _limits.get("clear_element_room_mm")      # an element that is to stand clear keeps this far from the data
+CLEAR_STEPS = int(_limits.get("clear_places_count"))
+LEAN_MAX = _limits.get("data_lean_max")
 BESIDE_GAP_MM = 2.0           # an element set beside another keeps this far from it; an item's gap_mm says otherwise (5.5.0)
 
 
@@ -590,6 +603,13 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
             if k == 0:
                 for r in _stacked(area, corner, it["w"], it["h"], [p["rect"] for p in placed.values() if p["corner"] == corner]):
                     cands.append((corner, r, True))
+        near = CLEAR_ROOM_MM if it.get("clear") else 0.0      # a bar beside a dot took the place of the dot's name
+        if near:                                            # and where every corner has something, a place along the top or the bottom edge
+            for corner in dict.fromkeys(order):
+                r0 = corner_rect(area, corner, it["w"], it["h"])
+                free_w = (area.w - it["w"] - 2 * CORNER_INSET_MM) / 2
+                cands += [(corner, Rect(r0.x0 + d, r0.y0, r0.x1 + d, r0.y1), False)
+                          for d in (free_w * k / CLEAR_STEPS * (1 if corner.endswith("left") else -1) for k in range(1, CLEAR_STEPS + 1)) if free_w > 0]
         for n, (corner, r, is_pref) in enumerate(cands):
             if not r.inside(frame.rect):
                 if is_pref and pref_issue is None:
@@ -599,7 +619,7 @@ def place_overlays(frame: Frame, occ: np.ndarray | None, items: list[dict], bann
                 if is_pref and pref_issue is None:
                     pref_issue = "is taken by another element"
                 continue
-            cv = cover(frame, occ, r) if occ is not None else 0.0
+            cv = cover(frame, occ, r.grown(near) if near else r) if occ is not None else 0.0
             if is_pref and (cv <= (0.0 if it.get("clear") else DATA_COVER_LIMIT) or it.get("locked")):
                 best = (corner, r, cv)
                 break
@@ -679,6 +699,19 @@ def focus_cover(fg: dict | None, rects: list[Rect], dx: float = 0.0, dy: float =
     if fg is None:
         return 0.0
     return sum(_rect_cells(fg, r, dx, dy) for r in rects) / fg["total"]
+
+
+def level(frame: Frame, data_bbox_mm: tuple, pan: tuple, overlay_rects: list[Rect], fg: dict | None, limit: float, room: tuple) -> tuple | None:
+    """The move of the data that leaves the room above and below it more even, where `pan` left a fifth of the sheet's height more on one side
+    (the lower third of London's map was empty), and the elements still cover no more than the limit. None where it stays as it is."""
+    (dx, dy), r = pan, frame.rect
+
+    def lean(v: float) -> float:
+        return abs((data_bbox_mm[1] + v - r.y0) - (r.y1 - data_bbox_mm[3] - v)) / r.h
+    if fg is None or lean(dy) <= LEAN_MAX:
+        return None
+    ways = sorted((float(v) for v in np.linspace(room[2], room[3], 33) if lean(v) < lean(dy) - 0.05), key=lean)
+    return next(((dx, round(v, 3)) for v in ways if focus_cover(fg, overlay_rects, dx, v) <= limit), None)
 
 
 def pan_offsets(frame: Frame, data_bbox_mm: tuple, overlay_rects: list[Rect], fg: dict | None, limit: float, room: tuple) -> dict:

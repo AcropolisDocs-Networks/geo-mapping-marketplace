@@ -445,7 +445,7 @@ def load_chart(c, base=None) -> dict | None:
             "line_label": str(c.get("line_label") or ""), "position": pos,
             "bar_format": str(c.get("bar_format") or ("{:+,.0f}" if bl is not None else "{:,.0f}")),
             "line_format": str(c.get("line_format") or "{:,.0f}"), "key": c.get("key", True) is not False,
-            "w": _size(c.get("w"), CHART_W), "w_auto": c.get("w") is None, "h": _size(c.get("h"), CHART_H), "value_label": str(c.get("value_label") or c.get("y_label") or ""),
+            "w": _size(c.get("w"), CHART_W), "w_auto": c.get("w") is None, "h_auto": c.get("h") is None, "h": _size(c.get("h"), CHART_H), "value_label": str(c.get("value_label") or c.get("y_label") or ""),
             "y_axis": bool(c.get("y_axis", kind == "profile" or (bl is None and (from_layer or len(rows) > 6)))), "invert": bool(c.get("invert")), "min_text_px": float(c.get("min_text_px") or MIN_TEXT_1080),
             "raster": c.get("raster"), "column": c.get("column"), "y_label": str(c.get("y_label") or ""), "x_label": str(c.get("x_label") or ""),
             "x_map": xm, "samples": int(c.get("samples") or 240), "value_format": str(c.get("value_format") or "{:,.0f}")}
@@ -510,10 +510,10 @@ def cells_under(table, x: int, y: int, w: int, h: int) -> int:
 
 
 def fitted_panel(size, w: int, h: int, avoid, want: str, pad: int, frame, busy, land, narrower: bool) -> tuple[int, int, int]:
-    """A panel's place and width. Where every place for its full width covers land, a panel whose width nobody asked for is made narrower while that
-    puts it on open water, clear of everything. -> (x, y, w)."""
+    """A panel's place and width. Where every place for its full width covers land, or the ground that changes when no land is known, a panel
+    whose width nobody asked for is made narrower while that puts it clear of everything. -> (x, y, w)."""
     spot = place_panel(size, w, h, avoid, want, pad=pad, frame=frame, busy=busy, land=land)
-    if want != "auto" or not narrower or land is None:
+    if want != "auto" or not narrower or (land is None and busy is None):
         return (*spot, w)
     least = limits.get("chart_panel_width_min")
     for share in (1.0, (1.0 + least) / 2, least):
@@ -523,6 +523,25 @@ def fitted_panel(size, w: int, h: int, avoid, want: str, pad: int, frame, busy, 
         if not meets and not cells_under(busy, x, y, w_, h) and not cells_under(land, x, y, w_, h):
             return x, y, w_
     return (*spot, w)
+
+
+def seated_panel(size, w: int, h: int, avoid, want: str, pad: int, frame, busy, land, ch: dict) -> tuple[int, int, int, int]:
+    """fitted_panel, and a lower panel where no width finds a clear place: the chart of a time-lapse lay over the south of Java with open sea under
+    it. -> (x, y, w, h). A width or height the timeline gives is kept."""
+    x, y, w_ = fitted_panel(size, w, h, avoid, want, pad, frame, busy, land, bool(ch.get("w_auto")))
+
+    def clear(x, y, w, h):
+        return (not any(x < a[2] and a[0] < x + w and y < a[3] and a[1] < y + h for a in avoid or [])
+                and not cells_under(busy, x, y, w, h) and not cells_under(land, x, y, w, h))
+    if want != "auto" or not ch.get("h_auto") or (busy is None and land is None) or clear(x, y, w_, h):
+        return x, y, w_, h
+    least = limits.get("chart_panel_height_min")
+    for share in ((1.0 + least) / 2, least):
+        h_ = int(h * share)
+        x2, y2, w2 = fitted_panel(size, w, h_, avoid, want, pad, frame, busy, land, bool(ch.get("w_auto")))
+        if clear(x2, y2, w2, h_):
+            return x2, y2, w2, h_
+    return x, y, w_, h
 
 
 def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, frame=None, busy=None, land=None) -> tuple[int, int]:
@@ -553,7 +572,8 @@ def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, 
     # 5.25.16 (run 23, item 69): no named place is free: the panel slides along the map's edges, bottom first, and takes the first free place
     x_lo, x_hi, y_lo, y_hi = fx0 + pad, max(fx0 + pad, fx1 - w - pad), fy0 + pad, max(fy0 + pad, fy1 - h - pad)
     step = max(2, pad // 4)
-    slid = [(x, y) for y in (y_hi, y_lo) for x in range(x_lo, x_hi + 1, step)] + [(x, y) for x in (x_lo, x_hi) for y in range(y_lo, y_hi + 1, step)]
+    over = sorted({int(a[1]) - h - pad // 2 for a in avoid or [] if y_lo <= int(a[1]) - h - pad // 2 < y_hi}, reverse=True)      # or right above what stands there
+    slid = [(x, y) for y in (y_hi, *over, y_lo) for x in range(x_lo, x_hi + 1, step)] + [(x, y) for x in (x_lo, x_hi) for y in range(y_lo, y_hi + 1, step)]
     return min([spots[best]] + slid, key=lambda p: (overlap(*p), moving(*p), ground(*p)))
 
 
@@ -628,8 +648,8 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     pw, ph = panel_size(ch, W, H)
     key = (W, H, pw, ph, tuple(frame) if frame else None, tuple(tuple(a) for a in avoid or []))
     if ch.get("_placed", (None,))[0] != key:              # one place for the whole video, found once
-        ch["_placed"] = (key, fitted_panel((W, H), pw, ph, avoid, ch["position"], int(16 * k), frame, ch.get("_busy"), ch.get("_land"), bool(ch.get("w_auto"))))
-    x0, y0, pw = ch["_placed"][1]
+        ch["_placed"] = (key, seated_panel((W, H), pw, ph, avoid, ch["position"], int(16 * k), frame, ch.get("_busy"), ch.get("_land"), ch))
+    x0, y0, pw, ph = ch["_placed"][1]
     if frame:
         pw, ph = min(pw, int(frame[2] - frame[0] - 32 * k)), min(ph, int(frame[3] - frame[1] - 32 * k))
     over = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -683,6 +703,10 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
     else:
         base_y = y0 + ph - pad - lab_h - key_h
         bottom = base_y
+    # the current value stands on its own bar; at the panel's right end "12" of 2019 stood over the bar of 2026
+    on_bar = not inv and not ch.get("value_label") and all(r["line"] is None for r in rows)
+    if ch.get("y_axis") or on_bar:
+        top += int(f_s.size * (1.3 if on_bar else 0.6))      # room for that value, and for the axis's top number under the title
     hh = max(4, (bottom - base_y) if inv else (base_y - top))
     lv = [r["line"] for r in rows if r["line"] is not None]
     lmin, lmax = (min(lv), max(lv)) if lv else (0.0, 1.0)
@@ -727,7 +751,11 @@ def paint_chart(img, t: float, ch: dict, tokens: dict, *, font_path: str, avoid=
         if ch.get("value_label"):
             vals = f"{ch['value_label']}: {vals}"
         tw = d.textlength(vals, font=f_s)
-        d.text((x0 + pw - pad - tw, y0 + pad), vals, font=f_s, fill=(*ink, 255))
+        if on_bar:
+            at = (min(max(centers[cur] - tw / 2, x0 + pad + axis_w), x0 + pw - pad - tw), base_y - hh * rows[cur]["bar"] / bmax - f_s.size * 1.25)
+        else:
+            at = (x0 + pw - pad - tw, y0 + pad)
+        d.text(at, vals, font=f_s, fill=(*ink, 255))
     if key_h:
         ky = y0 + ph - pad - int(f_s.size * 1.1)
         if key_title:

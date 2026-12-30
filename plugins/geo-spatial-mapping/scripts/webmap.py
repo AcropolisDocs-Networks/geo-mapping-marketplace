@@ -42,6 +42,7 @@ import legend as lg  # noqa: E402
 import limits  # noqa: E402
 import map_look  # noqa: E402
 import map_plan as mp  # noqa: E402
+import page_frame  # noqa: E402
 import page_ground  # noqa: E402
 import page_names  # noqa: E402
 import page_shapes  # noqa: E402
@@ -317,6 +318,7 @@ def popup_fields(l, label_field: str | None) -> dict:
     listed = [c for c in pop.get("fields") or [] if isinstance(c, dict) and c.get("field")]
     if listed:                                       # the schema's {field, label} form, read as a field and its label
         pop["labels"] = {**{c["field"]: c["label"] for c in listed if c.get("label")}, **(pop.get("labels") if isinstance(pop.get("labels"), dict) else {})}
+        pop["units"] = {**{c["field"]: str(c["unit"]).strip() for c in listed if str(c.get("unit") or "").strip()}, **(pop.get("units") if isinstance(pop.get("units"), dict) else {})}
         pop["fields"] = [c["field"] if isinstance(c, dict) else c for c in pop["fields"] if not isinstance(c, dict) or c.get("field")]
     cols = [c for c in cols_ if c != l.gdf.geometry.name]
     fields = [c for c in pop["fields"] if c in cols]
@@ -357,6 +359,9 @@ def popup_fields(l, label_field: str | None) -> dict:
         out["value"] = cf                                         # the value that colours it is said even when there is none
     if l.spec.get("time_field") in fields:
         out["when"] = True                                        # its own time is listed: no second row for the period
+    units = pop.get("units") if isinstance(pop.get("units"), dict) else {}
+    if said := {c: str(units[c]) for c in fields if units.get(c)}:
+        out["units"] = said                                       # "Latency 19": the unit asked for was dropped without a word
     big = [c for c in fields if _counts(l.gdf[c])]
     return {**out, "numbers": big} if big else out
 
@@ -1174,6 +1179,11 @@ def compare_view(plan, compare_cfg: dict, bbox) -> tuple[list | None, str | None
 
 
 PHONE_LABEL_MAX_FEATURES = 300
+
+
+
+
+
 STRONG_LABEL_MAX = 40            # up to this many labelled features, the data's names are set in the weight of the city names
 def popup_number(v):
     """5.21.4 (items 19, 21): a measured number in a popup at the precision a reader uses ("Area m2 155.37596" -> 155.4); whole numbers and
@@ -1806,7 +1816,7 @@ body{overflow:hidden}
 .gm-note{margin:2px 0 0;font-size:11px}
 .gm-ramp{width:220px;max-width:100%;margin:2px 8px 4px}.gm-ramp-bar{height:12px;border:1px solid @@legend_frame@@}
 .gm-ramp-lbs{position:relative;height:16px;font-size:11px;font-variant-numeric:tabular-nums}.gm-ramp-lb{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
-.gm-absent{opacity:.35}.gm-zoomnote{display:none}.gm-offzoom .gm-zoomnote{display:block}.gm-turns.gm-offzoom ul,.gm-turns.gm-offzoom .gm-ramp{display:none}
+.gm-absent{opacity:.35}.gm-zoomnote{display:none}.gm-offzoom .gm-zoomnote{display:block}.gm-offzoom .gm-note:not(.gm-zoomnote){display:none}.gm-turns.gm-offzoom ul,.gm-turns.gm-offzoom .gm-ramp{display:none}
 .gm-lg-img{display:block;max-width:200px;max-height:150px;object-fit:contain;object-position:left top}.gm-lg-failed .gm-lg-img,.gm-lg-failed ul,.gm-lg-failed .gm-ramp{opacity:.35}.gm-lg-failnote{font-size:11px;margin:4px 0 0}#gm-toasts{position:absolute;z-index:50;left:12px;bottom:36px;width:min(360px,calc(100% - 80px));display:flex;flex-direction:column;gap:4px;pointer-events:none}@media (max-width:639px){.gm-lg-img{max-height:110px}}.gm-sw-img{width:16px;height:16px;flex:none;object-fit:contain}.gm-bv{display:inline-block;font-size:11px;margin:2px 0 4px}.gm-bv-body{display:flex;align-items:stretch;gap:4px}.gm-bv-yl{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-variant-numeric:tabular-nums}.gm-bv-g{display:grid;gap:1px}.gm-bv-c{width:18px;height:18px;display:block}.gm-bv-xl{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;margin-left:var(--gm-bv-yl,26px)}.gm-bv-xt,.gm-bv-yt{font-weight:600}
 .gm-conf{position:absolute;z-index:850;top:0;left:50%;transform:translateX(-50%);background:@@status_danger@@;color:@@conf_ink@@;font-weight:700;font-size:12px;letter-spacing:.04em;padding:3px 14px;border-radius:0 0 6px 6px}
 .gm-banner{margin:0;padding:6px 10px;background:@@legend_bg@@;color:@@label@@;border:1px solid @@status_warning@@;border-left-width:4px;border-radius:4px;font-size:12px;pointer-events:auto}
@@ -1852,7 +1862,7 @@ body{overflow:hidden}
 .leaflet-container .leaflet-popup-close-button{color:@@label@@}
 .maplibregl-map{font-family:Inter,system-ui,sans-serif}
 .maplibregl-ctrl-scale{background:@@legend_bg@@;color:@@label@@;border-color:@@frame@@;font-size:11px}
-.maplibregl-ctrl-scale.gm-scale-mid::after{content:"across mid-view" attr(data-steep);position:absolute;left:0;bottom:calc(100% + 1px);padding:0 3px;background:@@legend_bg@@;white-space:nowrap}
+.maplibregl-ctrl-scale.gm-scale-mid::after{content:"at the centre of the view" attr(data-steep);position:absolute;left:0;bottom:calc(100% + 1px);padding:0 3px;background:@@legend_bg@@;white-space:nowrap}
 .maplibregl-popup-content{background:@@legend_bg@@;color:@@label@@;box-shadow:0 1px 4px @@frame@@;font-family:Inter,system-ui,sans-serif;padding:10px 26px 10px 12px}
 .maplibregl-popup-anchor-top .maplibregl-popup-tip,.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,.maplibregl-popup-anchor-top-right .maplibregl-popup-tip{border-bottom-color:@@legend_bg@@}
 .maplibregl-popup-anchor-bottom .maplibregl-popup-tip,.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip{border-top-color:@@legend_bg@@}
@@ -2176,6 +2186,7 @@ def _page_layers(cfg, ctl, findings, live_specs, notes, pfields, plan, s3, spec,
         keep_more += more_f
         findings += mt_f
         name_f = getattr(l, "page_name_field", None) or label_by_layer.get(l.id)      # the layer's own names, for the search box
+        findings += page_names.nameless(l, label_by_layer.get(l.id))
         rank_f = first_by.get(l.id)                          # 5.27.0 (first pass): labels.priority_field, read by the print only
         col, pop = layer_collection(plan, l, label_by_layer.get(l.id), px, time_layers.get(l.id), extra=extra,
                                     extra_fields=keep_more + [c for c in (rank_f, name_f if name_f != label_by_layer.get(l.id) else None) if c])
@@ -2581,19 +2592,23 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                             findings.append(finding("MAP-WEB-018", "INFO", f"layer '{d['id']}': {n_sub:,} part(s) smaller than one pixel at the page's top "
                                                     f"zoom ({zmax_ml + 1}) were left out of its tiles", {"layer": d["id"], "dropped": n_sub}))
                             n = len(col["features"])
-                    tl = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=cluster_on, scratch=scratch, attribution=d.get("credit"),
-                                        lod_cfg=lcfg, periods=periods)
-                    if (d["kind"] == "polygon" and lcfg is None and not periods and int(tl.get("zmin", zmin_ml)) > max(zmin_ml, fit_ml)
-                            and (lspec.get("lod") is None)):
+                    may_block = d["kind"] == "polygon" and lcfg is None and not periods and lspec.get("lod") is None
+                    starts = wml.first_zoom(col, "polygon", zmin_ml, zmax_ml) if may_block else zmin_ml          # known before half a minute of writing
+                    tl = None if starts > max(zmin_ml, fit_ml) else wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=cluster_on, scratch=scratch,
+                                                                                   attribution=d.get("credit"), lod_cfg=lcfg, periods=periods)
+                    if tl is None:
                         # 5.22.0 (run day 6, item 19): a large area layer (26,475 buildings) that fits a tile only from zoom 16 showed nothing at
                         # the zoom the page opens at (14); it gets the level of detail an extruded layer has (blocks below its first zoom), so it
                         # shows from the opening zoom. `lod: {lod: off}` keeps the zoom it starts at
                         tl_lod = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=False, scratch=scratch,
                                                 attribution=d.get("credit"), lod_cfg=lod_.config({}), periods=None)
-                        if int(tl_lod.get("zmin", 99)) < int(tl["zmin"]):
-                            notes.append(f"layer '{d['id']}': fits a tile only from zoom {int(tl['zmin']) + 1}, so it is drawn as blocks below that "
+                        if int(tl_lod.get("zmin", 99)) < starts:
+                            notes.append(f"layer '{d['id']}': fits a tile only from zoom {starts + 1}, so it is drawn as blocks below that "
                                          "(level of detail), from the zoom the page opens at")
                             tl, lcfg = tl_lod, lod_.config({})
+                        else:
+                            tl = wml.tile_layer(d["id"], col, d["kind"], zmin=zmin_ml, zmax=zmax_ml, cluster=False, scratch=scratch,
+                                                attribution=d.get("credit"), lod_cfg=None, periods=None)
                     if n_sub:
                         tl["dropped_subpixel"] = n_sub
                     for z_, r_ in ((tl.get("lod") or {}).get("report") or {}).items():
@@ -2831,7 +2846,8 @@ def zoom_note(blocks: list, defs: list, fit: float) -> list:
     late = {d["id"] for d in defs if float((d.get("zoomRange") or {}).get("min") or 0) > float(fit)}
     ranged = {d["id"] for d in defs if d.get("zoomRange")}               # 5.25.16: their keys fold away at the zooms that leave them out
     blocks = [{**b, "zoomed": True} if b.get("layer") in ranged else b for b in blocks]
-    return [{**b, "note": wk.ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
+    out = [{**b, "note": wk.ZOOM_NOTE + (" " + b["note"] if b.get("note") else "")} if b.get("layer") in late else b for b in blocks]
+    return sorted(out, key=lambda b: b.get("layer") in late)             # what the page opens on is read first: a country's page began with a key of nothing on it
 
 
 def _gathered(plan, defs, collections, ctl, cfg, wml, fit) -> dict:
@@ -2877,7 +2893,7 @@ def _page_frame(base_defs, blocks, cfg, collections, credit_rows, ctl, defs, eng
                          elements=spec_in.get("elements") or {})
     findings += ffs
     findings += wf.layer_names(defs, blocks, spec_in.get("layers") or [])
-    credit_list, cfs = wf.credit_items(credit_rows)
+    credit_list, cfs = wf.credit_items(credit_rows, {str(d["id"]) for d in defs})
     findings += cfs
     findings += wf.check_required(credit_list, credits.asked(credit_rows))
     bd = wf.brand(plan, fc, t)
@@ -2955,6 +2971,7 @@ def _page_config_tabs(base_defs, bbox, bd, bdefs, blocks, bundled_max, cfg, clus
         notes.append(units_["note"])
     page_cfg = {
         "engine": engine, "minZoom": min_zoom, "maxZoom": max_zoom, "bundledMaxZoom": bundled_max, "bundledDetailZoom": page_ground.detail_zoom(plan), "bounds": [round(v, 5) for v in bbox],
+        **({"phoneBounds": _pb} if (_pb := page_frame.phone_box(plan, bbox)) else {}),
         **({"globe": {k: v for k, v in plan._web_globe.items() if k != "note"}} if engine == "maplibre" and getattr(plan, "_web_globe", None) else {}),
         "maxBounds": [[mb[1], mb[0]], [mb[3], mb[2]]], "padding": int(max(8, min(80, pad_pct * 6))), "controls": ctl, "layers": defs, "bundled": bdefs,
         "basemaps": [{k: v for k, v in b.items() if k in ("id", "mode", "url", "attribution", "maxZoom", "nativeMaxZoom", "nativeMinZoom", "zoomOffset", "tileSize", "host", "wordmark", "treatment")}

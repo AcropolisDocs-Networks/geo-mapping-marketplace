@@ -2656,6 +2656,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
             ly["source"]["where"] = n["where"]              # 5.24.2 (run day 10, item 28): the data plan's condition, kept
         if d and compose_rules.count_style(d):
             ly.update(compose_rules.count_style(d))       # 5.22.0 (run day 4, items 10 and 11): a count over areas is a choropleth of its count
+        if d and not d.get("role"):
+            ly.update(compose_rules.raster_op_style(d) or {})
         if not d:
             v = variant_for(e, b)
             if v:
@@ -2715,6 +2717,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         access_style(ly, d, b)
         if compose_rules.count_style(d) and not d.get("role"):
             ly.update(compose_rules.count_style(d))       # 5.22.0 (run day 4, items 10 and 11): the derived counts were plain polygons
+        if not d.get("role"):
+            ly.update(compose_rules.raster_op_style(d) or {})
         layers.append(ly)
     import map_types
     for x in map_types.compose(job, layers, spec_dir):     # 5.23.0 (map-types spec section 5): the brief's map type, from its entry
@@ -4522,7 +4526,7 @@ def _run_build(job: dict, extra: list[str], kind: str = "map", atlas_args: list[
     5.24.0: `out_dir` (default `<spec folder>/out`): a page or a sheet is drafted in a folder of its own, never over the finished files."""
     spec = Path(job["spec"])
     out_dir = out_dir or spec.parent / "out"
-    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_DRAFT_SVG": str(job_dir(job["id"]) / "draft.svg")}
+    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_READ_GROUND": "1", "GMAP_DRAFT_SVG": str(job_dir(job["id"]) / "draft.svg")}
     if "--draft" in extra:
         env["GMAP_DRAFT_LATEST_PERIOD"] = "1"           # 5.23.3 (run day 9, item 26): a layer with a time field is drafted at one period
     tok = subprocess.run([sys.executable, str(HERE / "env_probe.py"), "--begin-build", "--spec", str(spec), "--value"], capture_output=True, text=True, env=env, cwd=str(spec.parent))
@@ -5094,14 +5098,10 @@ def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, st
     """5.22.0 (run day 8 TODO): an atlas's draft is its first pages as pictures (atlas.py plan, then build --values of the first
     ATLAS_DRAFT_PAGES, PNG) in out/draft-atlas, not the print map's draft of the whole MapSpec.
     5.24.0 (spec one-contract W2; audit RM-01): the pages are drawn as PNG and SVG, so the first page is measured with its own SVG."""
-    import atlas
     spec = Path(job["spec"])
-    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"]}
+    env = {**os.environ, "GMAP_POLICY": "enforce", "GMAP_JOB": job["id"], "GMAP_READ_GROUND": "1"}
     args = list(atlas_args)
-    if "--values" in args:                                  # the pages named for the whole atlas: the draft is the first of them
-        i = args.index("--values") + 1
-        args[i:i + 1] = [atlas.values_text(atlas.values_of(args[i])[:ATLAS_DRAFT_PAGES])] if i < len(args) else []
-    else:
+    if "--values" not in args:
         pr = budget.run([sys.executable, str(HERE / "atlas.py"), "plan", str(spec), *args], "op", spec=spec, capture_output=True, text=True, env=env, cwd=str(spec.parent))
         try:
             plan = json.loads(pr.stdout)
@@ -5110,9 +5110,7 @@ def _draft_atlas(job: dict, atlas_args: list[str]) -> tuple[int, dict | None, st
         if not isinstance(plan, dict) or not plan.get("ok"):
             why = "; ".join(f"{f.get('id')}: {f.get('message')}" for f in (plan or {}).get("findings") or []) or (pr.stderr or "").strip()[-600:]
             return pr.returncode or gc.EXIT_LINT, None, f"the atlas could not be planned: {why or 'atlas.py plan said nothing'}"
-        vals = [str(v) for v in plan.get("values") or []][:ATLAS_DRAFT_PAGES]
-        if vals:
-            args += ["--values", atlas.values_text(vals)]
+    args += ["--pages", str(ATLAS_DRAFT_PAGES)]             # in the classes and the frame of the whole atlas: taken alone, two years had other classes
     code, res, digest = _run_atlas(spec, spec.parent / "out" / "draft-atlas", env, "png,svg", args, draft=True)
     digest = _mark_draft_record(res, digest)
     return code, res, f"atlas draft: the first {ATLAS_DRAFT_PAGES} page(s) as pictures\n" + digest

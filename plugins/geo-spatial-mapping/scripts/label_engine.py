@@ -7,6 +7,7 @@ placed first, so when space runs out it is the least important ones that are dro
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import sys
 from dataclasses import dataclass, field, replace
@@ -189,6 +190,35 @@ def reads_as_other(r: Rect, own: tuple, dots: list, margin: float = MISREAD_MARG
     return any(rect_gap(r, x, y) + margin < mine for x, y in dots if (x, y) != tuple(own))
 
 
+class Steady:
+    """The places names took on the first page of a series with one frame, so the pages after it set them there again where there is room:
+    each page chose by its own data, and in a time-lapse Jayapura's name jumped from one side of its dot to the other between two years."""
+
+    def __init__(self):
+        self.kept: dict = {}          # name -> (from its place across, down, anchor, text as set) of the pages before
+        self.now: dict = {}
+
+    def page(self) -> None:
+        """A page is finished: what it was first to name is kept."""
+        for k, v in self.now.items():
+            self.kept.setdefault(k, v)
+        self.now = {}
+
+
+_STEADY: list[Steady] = []
+
+
+@contextlib.contextmanager
+def steady():
+    """Names keep their places from page to page inside this block (atlas.build_all, for pages on one frame)."""
+    s = Steady()
+    _STEADY.append(s)
+    try:
+        yield s
+    finally:
+        _STEADY.remove(s)
+
+
 def _area_offers(c: Candidate, size_pt: float, wt: int, frame: Rect) -> list[tuple]:
     """5.29.0: [(text, x, baseline, box)] for the name of an area that knows its shape: whole on it in one line, whole on it in two, then the
     places where most of it is."""
@@ -249,7 +279,11 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
         boxed = [(txt, x, y, "middle", r) for txt, x, y, r, _on in offers]
         n_on = sum(o[-1] for o in offers)                   # the places whole on the area come first: none that crosses its edge is better for lying on less data
         ring = len(tries) // 2 if c.kind != "area" and c.far else 0
-        for k, (txt, tx, ty, anchor, r) in enumerate(boxed + [(c.text, tx_, ty_, an_, None) for tx_, ty_, an_ in tries]):
+        kept = _STEADY[-1].kept.get(c.text) if _STEADY else None
+        first = [(kept[3], c.x + kept[0], c.y + kept[1], kept[2], None)] if kept else []
+        for k, (txt, tx, ty, anchor, r) in enumerate(first + boxed + [(c.text, tx_, ty_, an_, None) for tx_, ty_, an_ in tries], -len(first)):
+            if k == 0 and best is not None:                 # the place it has on the pages before is free here too
+                break
             if ring and k == ring and best is not None:     # a free place at the dot is better than an emptier one farther off
                 break
             if n_on and k == n_on and best is not None:
@@ -277,6 +311,8 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
         if best is not None:
             _w, txt, tx, ty, anchor, r = best
             res.placed.append(Placed(txt, tx, ty, anchor, r, c.fill, c.style, wt))
+            if _STEADY and "\n" not in txt:
+                _STEADY[-1].now[c.text] = (tx - c.x, ty - c.y, anchor, txt)
             taken.add(r.grown(PAD_MM))
             done = True
         if not done:

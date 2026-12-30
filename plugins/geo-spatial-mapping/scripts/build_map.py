@@ -80,6 +80,24 @@ def summary_line(res: dict) -> str:
 
 
 
+def _ground_of_the_frame(plan) -> bool:
+    """Read the detailed ground a job's map lacks for its last frame (MAP-GND-002 with files missing); True when it was read. Only for a job
+    whose step fetched the ground for the first frame (GMAP_READ_GROUND); a build on its own stays offline, and a read that fails leaves the finding."""
+    if os.environ.get("GMAP_READ_GROUND") != "1" or os.environ.get("GMAP_OFFLINE") == "1":
+        return False
+    if not any(x.get("id") == "MAP-GND-002" and (x.get("detail") or {}).get("missing") for x in plan.findings):
+        return False
+    import ground_detail as gd
+    import map_plan as mp
+    try:
+        got = gd.prepare_window(mp.detail_window(plan), mp.scale_denominator(plan))
+    except Exception:  # noqa: BLE001 - said by MAP-GND-002
+        return False
+    if isinstance(mp._SESSION, dict):
+        mp._SESSION["ground"].clear()                      # what this build kept of the ground was read without it
+    return bool(got.get("done", not got.get("missing")))
+
+
 def _fetch_script_fonts(rendered) -> bool:
     """Fetch the pinned Noto faces a render fell back from (MAP-LOC-003 names the scripts); True when any was fetched. Offline, under
     pytest, or when the fetch fails, nothing changes and the WARN stays with its doctor command."""
@@ -217,6 +235,11 @@ def _build(spec_path: str, out_dir: str, formats: list[str] | None = None, *, br
             plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, window=wider, spec_edit=spec_edit)
             rendered = mr.render(plan)
             plan.notes.append("rasters, relief and ground read a second time: the fit moved the frame past the window they were first read for")
+        if _ground_of_the_frame(plan):
+            # the frame the layout settled on is not the one the ground was read for: a street map was drawn on the country's coast
+            plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, window=wider, spec_edit=spec_edit)
+            rendered = mr.render(plan)
+            plan.notes.append("detailed ground read for the frame the layout settled on; the map was drawn again on it")
         # 1.22.0: a layer named on the map in place of its key (legend.direct) whose name found no room goes back into the legend, and the
         # map is drawn once more: a map never shows a layer it neither names nor keys.
         crowded = sorted(k for k, v in ((rendered.report.get("labels") or {}).get("direct") or {}).items() if v.get("missing"))

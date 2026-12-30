@@ -281,9 +281,10 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s.]+", " ", str(s or "").replace("©", "").lower()).strip()
 
 
-def credit_items(rows: list) -> tuple[list[dict], list[dict]]:
+def credit_items(rows: list, layer_ids=None) -> tuple[list[dict], list[dict]]:
     """The credits corner's items (spec 8): one a holder of the page's credit rows (display.credits.page_claims, merged), in their order.
-    frame.js shows the ones that apply to what is switched on. -> (items, findings)."""
+    frame.js shows the ones that apply to what is switched on. `layer_ids`: the layers the page can switch; what a credit names beside them (the
+    ground of a 3D page) is always there, so its credit is too: ArcticDEM's stood in no corner, its layer never being "on". -> (items, findings)."""
     import credits
     out, fs = [], []
     for i, r in enumerate(rows):
@@ -297,7 +298,8 @@ def credit_items(rows: list) -> tuple[list[dict], list[dict]]:
               "export": str(exp or credits.head_of(r)).strip().rstrip("."), "links": list({l["href"]: l for l in links}.values()), "required": r.required,
               "collapse": min(wanted, key=COLLAPSE.index) if wanted and r.required else "after_interaction", "logo": None,
               "dynamic": next((b["dynamic"] for b in blocks if isinstance(b.get("dynamic"), dict)), None),
-              "bases": r.bases, "layers": r.layers, "always": r.always}
+              "bases": r.bases, "layers": r.layers,
+              "always": r.always or (layer_ids is not None and any(x not in layer_ids for x in r.layers))}
         lg, err = _logo(next((b["logo"] for b in blocks if isinstance(b.get("logo"), dict) and b["logo"].get("file")), None))
         if err:
             fs.append(finding("MAP-LIC-015", "BLOCK" if err["required"] else "WARN",
@@ -962,7 +964,7 @@ def about_tab(plan, *, message: str, rows: list, notes_lines: list[str], base_de
     for b in base_defs:
         if b.get("mode") != "bundled":
             src.append(("Background", f"{b.get('title') or b['id']}" + (" (loaded live by the reader\u2019s browser)" if b.get("mode") == "tiles" else "")))
-    for name, pick in (("Background", lambda u: u.get("base") == "bundled"), ("Place names", lambda u: u["kind"] == "names")):
+    for name, pick in (("Background", lambda u: u.get("base") == "bundled"), ("Elevation", lambda u: u["kind"] == "relief"), ("Place names", lambda u: u["kind"] == "names")):
         mine = [credits.full(r, uses).rstrip(".") for r, uses in ((r, [u for u in r.uses if pick(u)]) for r in rows) if uses]
         if mine:
             src.append((name, "; ".join(mine)))

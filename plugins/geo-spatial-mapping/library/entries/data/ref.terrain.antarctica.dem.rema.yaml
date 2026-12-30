@@ -1,9 +1,9 @@
 id: ref.terrain.antarctica.dem.rema
 type: terrain
-rev: 2
+rev: 3
 status: active
-title: REMA mosaic v2.0 (32 m), Antarctica
-summary: 'The Polar Geospatial Center''s Reference Elevation Model of Antarctica (REMA) Mosaic v2.0, 32 m tiles on AWS read by range: the relief source
+title: REMA mosaic v2.0 (2, 10 and 32 m), Antarctica
+summary: 'The Polar Geospatial Center''s Reference Elevation Model of Antarctica (REMA) Mosaic v2.0, its 2 m, 10 m and 32 m tiles on AWS read by range: the relief source
   at the pole from 3.1.0, its voids filled by the next source.'
 tags:
   geography:
@@ -47,7 +47,7 @@ avoid_when:
 crs: EPSG:3031
 capability:
   coverage: antarctica
-  resolution_m: 32
+  resolution_m: 2
 delivery:
   mode: fetch
   url_template: https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/rema/mosaics/v2.0/32m/{tile}/{tile}_32m_v2.0_dem.tif
@@ -84,3 +84,6 @@ maintenance:
   - rev: 2
     date: '2026-12-25'
     note: 'What the source can give, as fields the source sheet and the build read (capability): land south of 60 S.'
+  - rev: 3
+    date: '2026-12-30'
+    note: 'The 10 m and 2 m mosaics are read when the map asks for a finer cell than 32 m; one file of each was opened on 2026-12-30.'

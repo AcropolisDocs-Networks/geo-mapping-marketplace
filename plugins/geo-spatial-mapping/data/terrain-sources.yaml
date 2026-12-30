@@ -68,23 +68,23 @@
   credit: Geospatial Information Authority of Japan
   fetch: 256 px PNG tiles at zoom 14 or lower, at most 64 a map
 - id: arcticdem
-  title: ArcticDEM mosaic v4.1 (32 m)
+  title: ArcticDEM mosaic v4.1 (2, 10 and 32 m)
   entry: ref.terrain.arctic.dem.arcticdem
   status: active
   partial: true
   surface: surface model (DSM)
   licence: CC BY 4.0
   credit: Polar Geospatial Center
-  fetch: 100 km COG tiles in EPSG:3413 on AWS (pgc-opendata-dems), at most 64 a map
+  fetch: 100 km COG tiles (50 km at 2 m) in EPSG:3413 on AWS (pgc-opendata-dems), the coarsest of 32, 10 and 2 m that holds the cell asked for, at most 64 a map
 - id: rema
-  title: REMA mosaic v2.0 (32 m, Antarctica)
+  title: REMA mosaic v2.0 (2, 10 and 32 m, Antarctica)
   entry: ref.terrain.antarctica.dem.rema
   status: active
   partial: true
   surface: surface model (DSM)
   licence: CC BY 4.0
   credit: Polar Geospatial Center
-  fetch: 100 km COG tiles in EPSG:3031 on AWS (pgc-opendata-dems), at most 64 a map
+  fetch: 100 km COG tiles (50 km at 2 m) in EPSG:3031 on AWS (pgc-opendata-dems), the coarsest of 32, 10 and 2 m that holds the cell asked for, at most 64 a map
 - id: flanders-dhmv
   title: Digitaal Hoogtemodel Vlaanderen II, DTM 1 m (Flanders)
   entry: ref.terrain.be-vlg.dem.dhmv

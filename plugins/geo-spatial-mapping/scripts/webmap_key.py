@@ -213,7 +213,7 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
         heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(cut_label(str(x["title"]), TITLE_CHARS))}{count(x)}</p>' for x in bs if x.get("title")) if not ids else ""
         size = "".join(f'<p class="gm-mk-s">{esc(str(x["note"]))}</p>' for x in bs if cg.is_size_note(x.get("note")))
         if any(CLUSTERED in str(x.get("note") or "") for x in bs):
-            size += '<p class="gm-mk-s">A number counts nearby points</p>'
+            size += '<p class="gm-mk-s" data-mk-near>A number counts nearby points</p>'
         parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul>{size}</div>')
     return (f'<div class="gm-minikey" aria-hidden="true" data-rows="{PHONE_ROWS}" data-classes="{PHONE_CLASSES}" data-all="{PHONE_ROWS_ALL}">'
             + "".join(parts) + "</div>\n")

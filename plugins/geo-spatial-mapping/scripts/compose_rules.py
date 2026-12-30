@@ -198,6 +198,21 @@ def derived_from_entry(job: dict, need: dict, entry: dict, entry_kind: str | Non
     return None
 
 
+RASTER_OP_STYLE = {"slope": {"title": "Slope, degrees", "classes": [5, 15, 30, 45]}, "aspect": {"title": "Facing, degrees from north"}, "calc": {}, "anomaly": {}}
+
+
+def raster_op_style(d: dict) -> dict | None:
+    """What a raster worked out from another is drawn as: a classed or tinted picture of its own values. A slope in degrees was shaded as if it
+    were the ground, in the role the terrain intent gives its elevation model. None for a layer no raster op made, and for a hillshade."""
+    st = RASTER_OP_STYLE.get(str(d.get("op"))) if d.get("door") == "op" and d.get("kind") == "raster" else None
+    if st is None:
+        return None
+    out = {"role": "raster", **({"legend": {"title": st["title"]}} if st.get("title") else {})}
+    if str((d.get("params") or {}).get("units") or "degrees") == "percent":
+        return {**out, "legend": {"title": "Slope, percent"}}
+    return {**out, **({"raster": {"classes": list(st["classes"])}} if st.get("classes") else {})}
+
+
 def count_style(d: dict) -> dict | None:
     """The choropleth a count over areas is drawn as: {role, value_field, classification, legend}, else None."""
     op = d.get("op")

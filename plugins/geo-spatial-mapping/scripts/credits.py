@@ -54,9 +54,20 @@ def _licensed(head: str, licence: str) -> str:
     return f"{m[1]}, {licence}{m[2]}" if m else f"{head}, {licence}"
 
 
+def _more_than(head: str, x: str) -> str:
+    """What `x` says that the head it follows has not said: a file's own source line often opens with the publisher's required words, less a
+    mark or two, and "Speedtest® by Ookla® ... Maps, CC BY-NC 4.0 (Speedtest by Ookla ... Maps, Q3 2026)" said the source twice."""
+    def bare(s):
+        return re.sub(r"[®™©\u2120]", "", str(s or ""))
+    first, told = bare(head).split(",")[0].strip(), bare(x)
+    if len(first) < 12 or not told.lower().startswith(first.lower()) or told[len(first):len(first) + 1].isalnum():
+        return x
+    return told[len(first):].strip(" ,;:.-")
+
+
 def _with(head: str, inner: list[str], *, inline: bool = False) -> str:
     """A head and what follows it: in brackets, after a comma where the head ends in a bracket of its own."""
-    inner = [x for x in inner if x]
+    inner = [x for x in (_more_than(head, x) for x in inner) if x]
     if not inner:
         return head
     if inline and len(inner) == 1:
@@ -206,9 +217,11 @@ def contours(plan) -> list[str]:
     return [f"contours every {c:g} m" for c in every]
 
 
-def _for_land(said: str) -> str:
-    """The credit stays word for word, as its licence asks for it: "(ODbL 1.0, land)" was not the wording required, and the map was refused."""
-    return f"{said}, also for the land"
+def _lands_of(rows_) -> str | None:
+    """Whose land the map draws where that holder is credited above for its data, for the Basemap line. The credit itself stays word for word as its
+    licence asks for it, and a tail on it ("..., Geoapify, also for the land") read as the land of the last holder it names."""
+    own = [r.name.removeprefix("© ").removesuffix(" contributors") for r in rows_]
+    return f"land of {' and '.join(dict.fromkeys(own))}" if own else None
 
 
 def detailed(plan) -> list[str]:
@@ -217,12 +230,15 @@ def detailed(plan) -> list[str]:
     lines: list[str] = []
     left = rows(plan)
     lines_of_height = contours(plan)
+    above: list = []
     for label, kinds in SECTIONS:
         mine = [r for r in left if any(k in kinds for k in r.kinds)]
         left = [r for r in left if r not in mine]
         said = [pv.short_credit(full(r, sheet=True)).rstrip(".") for r in mine]
-        if label != "Basemap":                             # the land drawn from a source that is credited here for its data: said there, and not twice
-            said = [_for_land(s) if any(str(u.get("layer") or "") == "basemap:land" for u in r.uses) else s for s, r in zip(said, mine, strict=True)]
+        if label != "Basemap":
+            above += [r for r in mine if any(str(u.get("layer") or "") == "basemap:land" for u in r.uses)]
+        elif lands := _lands_of(above):                     # the land drawn from a source that is credited above for its data: named here, its credit not twice
+            said.append(lands if said else lands[0].upper() + lands[1:])
         if label == "Relief":
             if not said and not lines_of_height:
                 continue

@@ -118,7 +118,7 @@ def ink_over(ground: str, whole: bool, own: str, t: dict, base: str) -> tuple[st
 
 def cost(plan, frame, to_sheet, *, lines: bool = True):
     import shapely
-    dots, small, wires = [], [], []
+    dots, small, wires, bounds = [], [], [], []
     n = 0
     for l in _data(plan, played=True):
         if l.kind == "raster" or getattr(l, "emphasis", "primary") == "background":
@@ -130,6 +130,8 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
         g = [geoms[i] for i in np.flatnonzero(keep) if geoms[i] is not None and not geoms[i].is_empty]
         if l.kind == "point":
             dots += [q for q in g]
+        elif l.kind == "polygon" and getattr(l, "outline", False):
+            bounds += g                                    # areas drawn as bounds alone hide under no name: their lines strike through it
         elif l.kind == "polygon":
             small += g
         elif lines:
@@ -140,7 +142,9 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
     t_wire = shapely.STRtree(wires) if wires else None
     t_small = shapely.STRtree(small) if small else None
     size = shapely.area(np.asarray(small, dtype=object)) if small else np.array([])
-    if t_dot is None and t_wire is None and t_small is None:
+    edges = shapely.boundary(np.asarray(bounds, dtype=object)) if bounds else None
+    t_edge = shapely.STRtree(edges) if bounds else None
+    if t_dot is None and t_wire is None and t_small is None and t_edge is None:
         return None
 
     def of(r) -> float:
@@ -150,6 +154,11 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
             out += min(1.0, len(t_dot.query(b, predicate="intersects")) / DOTS_FULL)
         if t_wire is not None and len(t_wire.query(b, predicate="intersects")):
             out += LINE_COST
+        if t_edge is not None:
+            hit = t_edge.query(b, predicate="intersects")
+            if len(hit):                                   # each bound is two areas' edge; a mesh under the whole name is as bad as a line through it
+                run = float(shapely.length(shapely.intersection(edges[hit], b)).sum()) / 2
+                out += LINE_COST * min(1.0, run / (r.x1 - r.x0 + r.y1 - r.y0))
         if t_small is not None:
             hit = t_small.query(b, predicate="intersects")
             hit = hit[size[hit] < SMALL_AREA * b.area] if len(hit) else hit

@@ -1950,16 +1950,16 @@ entries:
   file: entries/data/ref.terrain.antarctica.dem.rema.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 1100033a1049
-  entry_digest: c5488308b375
+  entry_digest: 30fa433101da
 - id: ref.terrain.arctic.dem.arcticdem
   file: entries/data/ref.terrain.arctic.dem.arcticdem.yaml
   type: terrain
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 1cb9daac4e96
-  entry_digest: 951a7929484b
+  entry_digest: 9bbef1028d82
 - id: ref.terrain.au.dem.ga-lidar-5m
   file: entries/data/ref.terrain.au.dem.ga-lidar-5m.yaml
   type: terrain

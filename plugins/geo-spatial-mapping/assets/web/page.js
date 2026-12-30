@@ -115,11 +115,17 @@
     var dl = document.createElement("dl"), said = [head];
     // 5.20.0 (run day 1, items 1 and 3): each field under its label (popup.labels, the library's column labels, or the name read out), and
     // no class row when the field it classes is already listed
-    var lab = def.popup.labels || {};
-    (def.popup.fields || []).forEach(function (f) {
+    var lab = def.popup.labels || {}, many = p._n > 1 && p[def.popup.value] == null;       // a block that stands for the many small areas of one class at this zoom
+    if (many) {
+      var dtn = document.createElement("dt"), ddn = document.createElement("dd");
+      dtn.textContent = lab[def.popup.value] || def.popup.classLabel || "Class"; ddn.textContent = (p._k ? "mostly " + p._k : "several areas") + " (" + fmtValue(p._n, true) + " areas here; zoom in for each)";
+      dl.appendChild(dtn); dl.appendChild(ddn); said.push(p._k);
+    } else (def.popup.fields || []).forEach(function (f) {
       if (f === def.popup.title || (p[f] == null && f !== def.popup.value)) return;
       var dt = document.createElement("dt"); dt.textContent = lab[f] || f.replace(/_/g, " ");
       var dd = document.createElement("dd"); dd.textContent = p[f] == null ? "No data" : fmtValue(p[f], (def.popup.numbers || []).indexOf(f) >= 0);   // 5.25.17: 1290 square miles is 1,290
+      var unit = p[f] == null ? "" : (def.popup.units || {})[f];
+      if (unit) dd.textContent += (/^[%°]/.test(unit) ? "" : " ") + unit;
       dl.appendChild(dt); dl.appendChild(dd); said.push(dd.textContent);
     });
     if (p._k && def.popup.classRow !== false && said.indexOf(p._k) < 0) {
@@ -260,15 +266,16 @@
       if (!mk) return;
       var z = E.zoom ? E.zoom() : null, show = [];
       [].forEach.call(mk.children, function (sec) {
-        var on = false;
+        var on = false, near = sec.querySelector("[data-mk-near]"), drawn = false;
         [].forEach.call(sec.querySelectorAll("[data-mk-layer]"), function (t) {
           var id = t.getAttribute("data-mk-layer"), d = defById[id], r = d && d.zoomRange, vis = !d || E.isLayerVisible(id);
           var off = !!(vis && r && z != null && ((r.min != null && z < r.min) || (r.max != null && z >= r.max)));
           var say = t.querySelector(".gm-mk-z"); if (say) say.hidden = !off;
           vis = vis && (!off || !!say);
-          t.hidden = !vis; on = on || vis;
+          t.hidden = !vis; on = on || vis; drawn = drawn || (vis && !off);
         });
         sec.hidden = !on;
+        if (near) near.hidden = !drawn;                                // no circle is on the map while the zoom leaves its points out
         if (on) show.push(sec);
       });
       mk.classList.toggle("gm-empty", !show.length);
@@ -364,7 +371,7 @@
 
     // ---- buttons: reset, fullscreen, print, download, save image
     function on(id, fn) { var el = document.getElementById(id); if (el) el.addEventListener("click", fn); }
-    on("gm-reset", function () { E.resetView(); });
+    on("gm-reset", function () { gmapView.whole = true; E.resetView(); });
     on("gm-fullscreen", function () {
       var d = document;
       if (d.fullscreenElement) { d.exitFullscreen(); }
@@ -721,13 +728,15 @@
           sec.classList.toggle("gm-offzoom", off);
           var n = sec.querySelector(".gm-zoomnote");
           var far = Math.ceil(below ? r.min - z - 0.01 : z - r.max + 0.01), more = far > 1 ? " " + far + " steps" : "";
-          if (n) n.textContent = (below ? "Shown when you zoom in" : "Shown when you zoom out") + more + (off ? ", with its key." : ".");
+          if (n) n.textContent = (below ? "Shown when you zoom in" : "Shown when you zoom out") + more + (off && sec.classList.contains("gm-turns") ? ", with its key." : ".");
         });
       });
       miniKey();
     }
     if (ranged.length) E.onMove(zoomKeys);
+    var high = mk ? mk.offsetHeight : 0;
     zoomKeys();
+    if (mk && mk.offsetHeight !== high && !(st && st.v) && !cfg.story) { E.resetView(); zoomKeys(); }       // a phone's key loses the rows of what waits for a closer zoom: the view takes that room
     E.onMove(hashWrite);
     hashWrite();                                                        // the address now says what the page shows, before anything moves
     root.classList.add("gm-ready");

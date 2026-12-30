@@ -15,7 +15,7 @@ import shapely
 
 import geom as gk
 import limits
-from display import symbols
+from display import class_colours, symbols
 
 
 OVER_AREAS = ("roads", "rivers", "lakes")        # what of the context pack is read through a filled area
@@ -23,6 +23,7 @@ OVER_AREAS = ("roads", "rivers", "lakes")        # what of the context pack is r
 
 def drawn(plan) -> list:
     """A point layer lies over the other data unless it asks for its listed place (`keep_order: true`); a raised layer over what buried it."""
+    import map_plan as mp
     from display import ground_over
     def tier(l) -> int:
         if l.kind == "raster":
@@ -31,11 +32,12 @@ def drawn(plan) -> list:
             return 1 if l.role == "context" else 2
         return 4 if l.kind == "point" and not (l.spec or {}).get("keep_order") else 3
     out = sorted(plan.layers, key=tier)
-    context = [l for l in out if l.role == "context" and getattr(l, "context_kind", None) in OVER_AREAS]
+    # the outline of a river the map brings itself is the ground's river: half of the Thames lay under the cells, half of it (the ground's) over them
+    context = [l for l in out if l.role == "context" and (getattr(l, "context_kind", None) in OVER_AREAS or l.kind == "polygon" and (mp.water_polygons(l) or class_colours.is_river_shape(l)))]
     solid = [l for l in out if l.kind == "polygon" and ground_over.solid(plan, l)] if context else []
     if solid:
         wet = any(ground_over.about_water(plan, l) for l in solid)
-        up = [l for l in context if l.context_kind == "roads" or not wet]
+        up = [l for l in context if getattr(l, "context_kind", None) == "roads" or not wet]
         out = [l for l in out if not any(l is x for x in up)]
         at = next(i for i, l in enumerate(out) if l is solid[-1]) + 1
         out[at:at] = up

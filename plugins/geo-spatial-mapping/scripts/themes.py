@@ -156,6 +156,15 @@ def cloud_unreachable(host: str, untried: bool = False) -> bool:
 REACH_TIMEOUT_S = 4
 
 
+def key_known(name: str) -> bool:
+    """A credential of this name is registered here. The sheet said "it holds the key" of a sign-in nobody had made."""
+    import credentials
+    try:
+        return credentials.Store().get(name) is not None
+    except Exception:  # noqa: BLE001 - no folder, or one that cannot be read: nothing is known
+        return False
+
+
 def candidate(e: dict, audience: str | None = None, frame=None) -> dict:
     dl = e.get("delivery") or {}
     lic = e.get("license") or {}
@@ -170,7 +179,7 @@ def candidate(e: dict, audience: str | None = None, frame=None) -> dict:
         where = ("the person's computer (it holds the key; its keyless " + ", ".join(keyless) + " request cannot be reached from the cloud workspace today)"
                  if kh and cloud_unreachable(kh) else "cloud or computer (" + ", ".join(keyless) + " needs no key; the rest needs the person's key)")
     elif cred:
-        where = "the person's computer (it holds the key)"
+        where = "the person's computer (it holds the key)" if key_known(str(cred.get("name") or "")) else "the person's computer (when its key is registered there: none is here)"
     elif any(h in eid for h in CLOUD_BLOCKED) and (not entry_host(e) or cloud_unreachable(entry_host(e), untried=True)):
         # 5.25.13 (run 20, issue 58-2): the list names hosts that usually do not answer the cloud workspace; one that does answer today is offered
         where = "the person's computer (the cloud workspace cannot reach it)"

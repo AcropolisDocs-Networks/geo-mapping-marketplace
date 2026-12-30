@@ -663,5 +663,6 @@ def cells(plan, l, res) -> None:
     if info.get("resolution") is not None:
         km2 = info.get("cell_km2")
         size = f"{km2:.1f}" if km2 and km2 >= 1 else f"{km2:.2f}"
-        block["note"] = (block.get("note") + "; " if block.get("note") else "") + f"Each cell covers about {size} km²"
+        from display import layer_style
+        block["note"] = layer_style.and_said(block.get("note"), f"Each cell covers about {size} km²")
         l.legend_block = block

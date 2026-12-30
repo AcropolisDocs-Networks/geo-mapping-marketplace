@@ -138,19 +138,34 @@ def sky_block(t: dict) -> dict:
 
 def margin_dem(item: dict, bounds) -> dict | None:
     """A DEM for the ground the camera can see, at four times the map DEM's cell (two zooms coarser): the same source as the relief (3DEP in the
-    US, the Copernicus DEM elsewhere), fetched once and cached; None offline or for a DEM the person supplied (nothing is fetched for it)."""
+    US, the Copernicus DEM elsewhere), fetched once and cached; None offline or for a DEM the person supplied (nothing is fetched for it).
+    A national or polar model covers little past its own window at this cell size, so its surroundings are the Copernicus DEM, set to its level."""
     import map_raster
     import terrain_fetch as tf
     import gmap_common as gc
     rec = item.get("record") or {}
     src = ((rec.get("terrain") or {}).get("source")) or None
-    if map_raster.offline() or src not in ("3dep", "copernicus", "terrarium"):
+    if map_raster.offline() or not src or not isinstance(src, str) or src not in _known_dems():
         return None
+    own = src in ("3dep", "copernicus", "terrarium")
     res = float((rec.get("terrain") or {}).get("res_m") or 30.0) * 4
-    r = tf.dem_for(tuple(bounds), max(60.0, res), src, gc.workdir(create=True), surface_ok=True)
-    if not r.get("ok"):
-        return None
-    return {"path": r["path"], "bounds": list(bounds), "source": src}
+    for s in ([src] if own else ["copernicus", "terrarium"]):
+        r = tf.dem_for(tuple(bounds), max(60.0, res), s, gc.workdir(create=True), surface_ok=True)
+        if r.get("ok"):
+            return {"path": r["path"], "bounds": list(bounds), "source": s, "level": not own}
+    return None
+
+
+def _known_dems() -> set[str]:
+    """The elevation models the plugin fetches itself, by name (a file of the person's own has no name here)."""
+    import dem_sources
+    return set(dem_sources.INFO) | {"3dep", "copernicus", "terrarium"}
+
+
+def level_with(own, other):
+    """`other` moved up or down to `own`'s level where both have ground: two models a geoid apart met in a wall along the window's edge."""
+    both = np.isfinite(own) & np.isfinite(other)
+    return other + float(np.median(own[both] - other[both])) if int(both.sum()) >= 100 else other
 
 
 def ground_footprint(window, pitch: float, *, view_px=(1280, 720), zoom: float | None = None) -> dict:
@@ -801,6 +816,8 @@ def dem_tiles(dem_path, window_wgs84, *, max_bytes: int = DEM_MAX_BYTES, max_zoo
                 mdst = np.full((H, W), np.nan)
                 reproject(msrc[0], mdst, src_transform=msrc[1], src_crs=msrc[2], dst_transform=from_bounds(bx0, by0, bx1, by1, W, H), dst_crs="EPSG:3857",
                           resampling=Resampling.bilinear, src_nodata=np.nan, dst_nodata=np.nan)
+                if margin.get("level"):
+                    mdst = level_with(dst, mdst)
                 if not keep_sea_floor:
                     mdst = np.where(mdst < 0.0, 0.0, mdst)
                 dst = np.where(np.isnan(dst), mdst, dst)
@@ -961,10 +978,23 @@ def style_3d(st: dict, *, t: dict, s3: dict, defs: list[dict], dem: dict | None,
         shadow, light = map_raster.relief_colors(t)
         if relief_id:
             d = next((x for x in defs if x["id"] == relief_id), None)
+            draped = drape_fit(defs, None)
+            # under a classed picture the shading is quieter: at full strength a slope of 30 degrees in shade took the colour of the class above it
+            quiet = limits.get("relief_under_picture") if draped else 1.0
             under.append({"id": "gm-hillshade", "type": "hillshade", "source": "gm-dem-hs", "layout": _vis(bool(d and d["visible"])),
                           "paint": {"hillshade-shadow-color": shadow, "hillshade-highlight-color": light, "hillshade-accent-color": shadow,
-                                    "hillshade-exaggeration": round(max(0.3, min(0.75, relief_opacity * 1.8)), 2), "hillshade-illumination-direction": 315},
+                                    "hillshade-exaggeration": round(max(0.3, min(0.75, relief_opacity * 1.8)) * quiet, 2), "hillshade-illumination-direction": 315},
                           "metadata": {"gm:layer": relief_id, "gm:role": "hillshade"}})
+            if draped:                                     # and the ground round the picture steps back: bare dark relief was the strongest thing on a page about the slopes inside it
+                w_, s_, e_, n_ = dem["bounds"]
+                a, b, c, d_ = draped
+                ring = [[w_, s_], [e_, s_], [e_, n_], [w_, n_], [w_, s_]]
+                hole = [[a, b], [a, d_], [c, d_], [c, b], [a, b]]
+                st["sources"]["gm-veil"] = {"type": "geojson", "maxzoom": dem["zmax"], "attribution": "",
+                                            "data": {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [ring, hole]}}}
+                under.append({"id": "gm-veil", "type": "fill", "source": "gm-veil", "layout": _vis(bool(d and d["visible"])),
+                              "paint": {"fill-color": t["land"], "fill-opacity": limits.get("veil_round_picture"), "fill-antialias": False},
+                              "metadata": {"gm:layer": relief_id, "gm:role": "hillshade", "gm:part": "veil"}})
         if start3d:
             st["terrain"] = {"source": "gm-dem", "exaggeration": s3["exaggeration_value"]}
     if relief_id and dem:                                  # the print relief's picture gives way to the hillshade drawn from the terrain tiles
@@ -1044,7 +1074,8 @@ def page(plan, s3: dict, st: dict, defs: list[dict], collections: dict, bbox, ke
             margin = None
             top = float(s3.get("top_pitch") or s3["pitch"])             # the page's highest pitch: its own or a story chapter's
             mp_ = max(60.0, min(MAX_PITCH, top + 10.0))
-            fp = ground_footprint(tuple(w), mp_)
+            # what a desktop's window and a phone's see: held upright, a phone looks much farther up the slope
+            fp = max((ground_footprint(tuple(w), mp_, view_px=v) for v in ((1280, 720), (390, 844))), key=lambda f_: f_["radius_m"])
             s3["footprint"] = fp
             try:                                     # 1.6.0 (R4-SKY): a DEM wider than the view, two zooms coarser, for the ground the camera sees
                 margin = margin_dem(item, fp["bounds"])

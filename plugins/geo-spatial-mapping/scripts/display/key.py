@@ -140,7 +140,10 @@ def _two_strengths(l, mask) -> None:
         if len(items) != 1:
             return
         label = str(items[0].get("label") or l.title or l.id)
-        first = {**items[0], **({"label": str(hl["label"])} if hl.get("label") else {})}
+        worded = hl.get("label") or ((l.spec or {}).get("legend") or {}).get("label")           # the key's own words, given, stand as given
+        lit_names = [] if worded else [str(v) for v in hl.get("in") or [] if str(v).strip()]
+        said = str(hl.get("label") or "") or (", ".join(lit_names) if 0 < len(lit_names) <= limits.get("names_in_a_row_max") else "")
+        first = {**items[0], **({"label": said} if said else {})}          # "Named peaks" beside "Other named peaks" did not say which two were red
         l.legend_block = {**blk, "items": [first, {**items[0], "label": str(hl.get("rest_label") or other_label(label)), "rest": True}], "rest_row": True}
         return
     if len(l.cls.assigned) != len(mask):
@@ -394,12 +397,12 @@ def _small_areas(plan, frame, found: list[dict]) -> list[dict]:
         elif i is not None and found[i].get("kind") in ("classes", "categories", "polygons", "lines"):
             b = found[i] = dict(found[i])
             if classes:
-                note = f"A dot marks an area too small to show, in its class {word}"
+                note = f"A dot marks an area too small to outline, in its class {word}"
                 b.update(_noted(b, note))
             else:
-                b["items"] = [*b["items"], _dot_row(plan, "Areas too small to show (dot)", col)]
+                b["items"] = [*b["items"], _dot_row(plan, f"{l.title or l.id} too small to outline", col)]
         else:
-            says = f"areas too small to show (dot, in the class {word})" if classes else "areas too small to show (dot)"
+            says = f"too small to outline (dot, in the class {word})" if classes else "too small to outline (dot)"
             out.append({"layer": f"_small_{l.id}", "title": None, "kind": "points", "items": [_dot_row(plan, f"{l.title}: {says}", plan.tokens["label"] if classes else col)]})
     return out
 

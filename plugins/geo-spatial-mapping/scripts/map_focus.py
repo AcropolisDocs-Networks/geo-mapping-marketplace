@@ -265,6 +265,9 @@ def lift_markup(sheet_area, rect, color: str, opacity: float = LIFT_OPACITY) -> 
     from shapely import affinity
     dx, dy = LIFT_OFFSET_MM
     base = outline(affinity.translate(sheet_area, dx, dy))
+    # an islet smaller than the shadow's own fade is all shadow and no land: Indonesia's outer islands were a trail of grey smudges on the sea
+    parts = shapely.get_parts(base)
+    base = shapely.union_all(parts[shapely.area(parts) >= LIFT_REACH_MM ** 2])
     if base.is_empty:
         return ""
     clip = shapely.box(rect.x0, rect.y0, rect.x1, rect.y1)

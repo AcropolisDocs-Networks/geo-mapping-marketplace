@@ -261,7 +261,7 @@ themes:
             river basin, river basins, river network, drainage basins, estuary, estuaries, fjord, fjords, lagoon, lagoons, oceans, inland water, water bodies,
             streams and rivers]
     entries: [context.us.hydrography.nhdplus-hr, context.us.hydrography.nhd, context.us.watershed.wbd, context.us.water-area.tiger, context.us.water-linear.tiger, "context.world.rivers.*", "context.world.lakes.*",
-              "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.reefs.ne10, context.world.marine-areas.ne50]
+              "context.world.ocean.*", "context.world.coastline.*", context.uk.rivers.os-open-rivers, public-service.world.osm.overpass, context.world.ground.overture, context.world.reefs.ne10, context.world.marine-areas.ne50]
     # 5.22.0 (run days 4 and 5, items 13 and 15): a 'rivers' need took WBD's watersheds (polygons) first; river words lead with the river lines,
     # watershed words with the watersheds
     prefer:

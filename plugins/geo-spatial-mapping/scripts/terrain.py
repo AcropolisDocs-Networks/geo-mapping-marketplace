@@ -539,6 +539,7 @@ def main(argv=None) -> int:
     ap.add_argument("--source", default="auto", choices=list(_tf.SOURCE_NAMES))       # 5.22.0: every source the plugin knows, NASADEM among them
     ap.add_argument("--hgt", nargs="+", help="5.22.0, fetch: NASADEM or SRTM tiles you have (NASADEM_HGT_n36w113.zip, n36w113.hgt, or a folder), mosaicked; nothing is fetched")
     ap.add_argument("--route", default="auto", choices=["auto", "cmr", "direct", "opentopography"], help="5.22.0, fetch --source nasadem: how the tiles are found")
+    ap.add_argument("--stand-in", action="store_true", help="fetch --source NAME: take the next source of the chain when the named one does not serve the window")
     ap.add_argument("--terms-acknowledged", action="store_true", help=argparse.SUPPRESS)    # older callers; the Terrarium credit is printed for you
     ap.add_argument("--cache")
     ap.add_argument("--azimuth", type=float, default=315.0)
@@ -565,6 +566,12 @@ def main(argv=None) -> int:
             if not a.bounds or not a.out:
                 raise TerrainError("fetch needs --bounds lon0,lat0,lon1,lat1 and --out dem.tif")
             r = tf.dem_for(_parse_bounds(a.bounds), a.res, a.source, a.cache, terms_acknowledged=a.terms_acknowledged)
+            put_in = r["ok"] and tf.stood_in(r, a.source)
+            if put_in and not a.stand_in:
+                # the named source needs a sign-in or did not answer: 32 m heights came back under "ok" for a 1 m model that was asked for by name
+                print(json.dumps({"ok": False, "asked": a.source, "would_use": put_in, "findings": r["findings"],
+                                  "next": f"{a.source} did not serve this window. Settle what it needs, or run the same line with --stand-in to take {put_in}"}, indent=2))
+                return gc.EXIT_REFUSED
             if not r["ok"]:
                 print(json.dumps({"ok": False, "findings": r["findings"], "attribution": r.get("attribution")}, indent=2))
                 return gc.EXIT_REFUSED if any(f["severity"] == "BLOCK" for f in r["findings"]) else gc.EXIT_RUNTIME

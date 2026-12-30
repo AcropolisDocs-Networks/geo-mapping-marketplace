@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import geom as gk
+import limits
 
 R = 6378137.0
 KEEP_AREA_MIN = 0.98
@@ -179,22 +180,31 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
         comps: dict = {}
         for i in range(len(pieces)):
             comps.setdefault(root(i), []).append(i)
-        rows = []
+        rows, lost = [], []
         kept_area = 0.0
         for r_, members in comps.items():
             geo = shapely.union_all([geo_arr[i] for i in members]) if len(members) > 1 else geo_arr[r_]
             if len(members) > 1:
                 geo = shapely.buffer(shapely.buffer(geo, gap / 2, quad_segs=2), -gap / 2, quad_segs=2)
+            if shapely.area(geo) >= px * px:
+                geo = shapely.simplify(geo, px / 2, preserve_topology=True)
             if shapely.area(geo) < px * px:
-                continue
-            geo = shapely.simplify(geo, px / 2, preserve_topology=True)
-            if shapely.area(geo) < px * px:
+                lost += [f for i in members for f in pieces[i][2]]
                 continue
             own = pieces[r_][2] if not small[r_] else [f for i in members for f in pieces[i][2]]
             allf = [f for i in members for f in pieces[i][2]]
             hh = float(h[own].max()) if lod_height != "mean" else float((h[own] * area[own]).sum() / max(area[own].sum(), 1e-9))
             rows.append((geo, round(hh, 1), round(float(b[allf].min()), 1), pieces[r_][1], len(allf)))
             kept_area += float(area[allf].sum())
+        if lost and rows and "_c" in g.columns and not h.any():
+            # flat areas in classes: what is too small for a block is marked on the zoom's own pixels where no block lies
+            on = shapely.STRtree(np.array([r[0] for r in rows], dtype=object)).query(rp[lost], predicate="intersects")[0]
+            free = np.setdiff1d(np.arange(len(lost)), on)
+            if len(free):
+                f = np.asarray(lost)[free]
+                xy = shapely.get_coordinates(rp[f])
+                rows += [(q, 0.0, 0.0, col_, n_) for q, col_, n_ in zip(*cells(xy[:, 0], xy[:, 1], area[f], c[f], z), strict=True)]
+            kept_area += float(area[lost].sum())
         gz = gk.measure(gpd.GeoDataFrame({"_h": [r[1] for r in rows], "_b": [r[2] for r in rows], "_c": [r[3] or None for r in rows], "_n": [r[4] for r in rows]},
                               geometry=[r[0] for r in rows], crs="EPSG:3857"), "EPSG:4326")
         if "_c" not in gdf.columns:
@@ -202,6 +212,77 @@ def pyramid(gdf, zooms, *, merge_gap_m: float = 1.0, height_band_m: float = 3.0,
         out[z] = gz
         report[z] = {"blocks": len(gz), "footprints": int(len(g)), "area_kept": round(kept_area / total, 4)}
     return dict(sorted(out.items())), dict(sorted(report.items()))
+
+
+CELL_PX = int(limits.get("grid_square_px"))                       # the squares a grid too small for a zoom is drawn in there, and the marks of what a zoom's blocks would drop
+GRID_TILE_PX = limits.get("grid_cell_own_px")                # a grid's own cells are drawn from the zoom where they are this wide
+GRID_TILE_ZOOMS = int(limits.get("grid_own_zooms_count"))               # and written for this many zooms: MapLibre enlarges the last of them, and squares lose nothing by it
+
+
+def cells(x, y, area, colour, z: int, cell_px: float = CELL_PX) -> tuple:
+    """Areas too small for zoom z as squares on that zoom's own pixel grid: each the class most of the ground in it has, so a class of scattered
+    small areas stays on the map (Papua's slow tiles were the first to go, and Papua read as empty). x, y, area: numpy arrays in Web Mercator.
+    -> (geometries, colours, how many areas each holds): the squares of one class that touch are one shape."""
+    import numpy as np
+    import pandas as pd
+    import shapely
+    size = px_3857(z) * cell_px
+    d = pd.DataFrame({"i": np.floor(x / size).astype("int64"), "j": np.floor(y / size).astype("int64"), "c": colour, "a": area, "n": 1})
+    by = d.groupby(["i", "j", "c"], sort=True, as_index=False).agg(a=("a", "sum"), n=("n", "sum"))
+    count = by.groupby(["i", "j"])["n"].transform("sum")
+    by = by.assign(n=count).sort_values(["i", "j", "a"], kind="stable").drop_duplicates(["i", "j"], keep="last")
+    geo, cols, held = [], [], []
+    for c, g in by.groupby("c", sort=True):
+        i, j, n = g["i"].to_numpy(), g["j"].to_numpy(), g["n"].to_numpy()
+        # a run of squares along a row is one box before the rows are joined: a country of 60,000 squares in under a second
+        o = np.lexsort((i, j))
+        i, j, n = i[o], j[o], n[o]
+        start = np.flatnonzero(np.r_[True, (np.diff(j) != 0) | (np.diff(i) != 1)])
+        end = np.r_[start[1:], len(i)] - 1
+        parts = shapely.get_parts(shapely.union_all(shapely.box(i[start] * size, j[start] * size, (i[end] + 1) * size, (j[start] + 1) * size)))
+        a_, b_ = shapely.STRtree(parts).query(shapely.points((i + 0.5) * size, (j + 0.5) * size), predicate="intersects")
+        tot = np.zeros(len(parts), dtype="int64")
+        np.add.at(tot, b_, n[a_])
+        geo += list(parts)
+        cols += [c] * len(parts)
+        held += tot.tolist()
+    return geo, cols, held
+
+
+def grid_levels(gdf, zmin: int, zmax: int) -> dict | None:
+    """The zooms of a grid of flat cells: {first (its own cells from here), blocks {z: GeoDataFrame}, report}. None for what is no grid or stands
+    in the third dimension. A grid needs no joining of shapes: 184,741 tiles took four minutes of it, and at the middle zooms a click on a tile
+    answered for thousands."""
+    import geopandas as gpd
+    import math as m_
+    import numpy as np
+    import shapely
+    if "_h" in gdf.columns or not gk.is_grid(gdf):
+        return None
+    g = gk.measure(gdf, "EPSG:3857")
+    arr = np.asarray(g.geometry.values, dtype=object)
+    area = shapely.area(arr)
+    side = float(np.sqrt(np.median(area)))
+    first = int(m_.ceil(m_.log2(max(1e-9, GRID_TILE_PX * px_3857(0) / side))))
+    first = max(zmin, min(first, zmax))
+    b = shapely.bounds(arr)
+    x, y = (b[:, 0] + b[:, 2]) / 2, (b[:, 1] + b[:, 3]) / 2
+    colour = gdf["_c"].fillna("").astype(str).to_numpy() if "_c" in gdf.columns else np.full(len(gdf), "")
+    blocks, report = {}, {}
+    for z in range(zmin, first):
+        geo, cols, held = cells(x, y, area, colour, z)
+        d = {"_n": held, **({"_c": [c or None for c in cols]} if "_c" in gdf.columns else {})}
+        blocks[z] = gk.measure(gpd.GeoDataFrame(d, geometry=geo, crs="EPSG:3857"), "EPSG:4326")
+        report[z] = {"blocks": len(geo), "footprints": int(len(gdf)), "area_kept": 1.0, "cells": True}
+    return {"first": first, "last": min(zmax, first + GRID_TILE_ZOOMS - 1), "blocks": blocks, "report": report}
+
+
+def named(blocks: dict, gdf) -> dict:
+    """The blocks with the key's words for their class (`_k`), which a click on one says."""
+    if "_c" not in gdf.columns or "_k" not in gdf.columns:
+        return blocks
+    says = gdf[["_c", "_k"]].dropna().drop_duplicates("_c").set_index("_c")["_k"].to_dict()
+    return {z: b.assign(_k=[says.get(c) for c in b["_c"]]) if "_c" in b.columns and len(b) else b for z, b in blocks.items()}
 
 
 def zooms_for(top: int, page_min: int, asked_min) -> list[int]:

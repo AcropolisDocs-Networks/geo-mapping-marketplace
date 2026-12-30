@@ -562,8 +562,8 @@ def numbers_inside_classes(subtitle: str | None, classes: list[dict]) -> list[di
         unit = m.group(2)
         for c in classes:
             cu = str(c.get("unit") or "")
-            if cu and unit not in cu and cu not in unit:
-                continue
+            if cu and unit and (cu.lower() != unit.strip().lower() if cu.isalpha() and unit.strip().isalpha() else unit not in cu and cu not in unit):
+                continue                              # 46 km hexagons, and classes in Mbps
             edges = [float(e) for e in c.get("edges") or []]
             if len(edges) < 3 or not (edges[0] < v < edges[-1]):
                 continue

@@ -6,8 +6,12 @@ on the print or the page though the ground that drew it knows it.
   of           the waters large enough in the frame to be named
   on_sheet     their names as candidates of the print's labels
   on_page      their names as features of the page's names
+  ice_polygons whether an area layer is glaciers or land ice
+  water_ink    the ink of streams, shores and the edges of ice
 """
 from __future__ import annotations
+
+import re
 
 import geom as gk
 import label_engine as le
@@ -53,3 +57,22 @@ def on_page(plan, names_col: dict, fit, decimals: int) -> int:
          "geometry": {"type": "Point", "coordinates": [round(float(p.x), decimals), round(float(p.y), decimals)]}}
         for n, p in zip(g["name"], at, strict=True))
     return len(g)
+
+
+ICE_WORDS = re.compile(r"\b(glaciers?|ice ?caps?|ice ?fields?|ice ?sheets?|glaciar(es)?|gletscher|glaci[aä]r(er|erna)?|isbre(er)?)\b", re.I)
+
+
+def ice_polygons(l) -> bool:
+    """Whether a polygon layer is glaciers or land ice, by its id, title or source."""
+    if getattr(l, "kind", None) != "polygon":
+        return False
+    sp = l.spec if isinstance(getattr(l, "spec", None), dict) else {}
+    src = sp.get("source") if isinstance(sp.get("source"), dict) else {}
+    words = (l.id, sp.get("name"), getattr(l, "title", ""), src.get("id"), str(src.get("path") or "").rsplit("/", 1)[-1], src.get("layer"))
+    return any(ICE_WORDS.search(re.sub(r"[_.\-/]", " ", str(x))) for x in words if x)
+
+
+def water_ink(t: dict) -> str:
+    """The colour of a stream, a lake's shore and a glacier's edge: the one water names are set in."""
+    import map_render as mr
+    return mr.water_label_color(t)

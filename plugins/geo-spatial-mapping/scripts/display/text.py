@@ -17,6 +17,9 @@ YEARS = (1000, 2100)
 SMALL = int(limits.get("title_count_words_max"))   # a bare whole number under this is a count of things in the sentence ("three phases"), not a measure
 UNITS = r"(?:%|percent|per cent|km2|km²|km|mi2|miles?|mi|metres?|meters?|m|ft|feet|kg|tonnes?|tons?|ha|hectares?|acres?|people|persons?|residents|households|homes|sites|stations|minutes?|min|°c|°f|degrees)"
 NUMBER = re.compile(r"(?<![\w.,/:#-])(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+)(?P<big>\s*(?:thousand|million|billion))?(?P<unit>\s*" + UNITS + r"(?![\w]))?(?![\w/:]|,\d|\.\d)", re.I)
+OTHER_UNITS = {"km": (1000.0,), "mi": (1609.344, 1.609344), "mile": (1609.344, 1.609344), "miles": (1609.344, 1.609344), "m": (0.001,), "metres": (0.001,), "meters": (0.001,),
+               "ft": (0.3048,), "feet": (0.3048,), "ha": (10000.0, 0.01), "hectares": (10000.0, 0.01), "km2": (1e6, 100.0), "km²": (1e6, 100.0),
+               "minutes": (60.0, 1 / 60), "minute": (60.0, 1 / 60), "min": (60.0, 1 / 60)}
 BIG = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
 MONTH = re.compile(r"(january|february|march|april|may|june|july|august|september|october|november|december)\s*$", re.I)
 MOST_ROWS = int(limits.get("title_number_rows_max"))
@@ -95,6 +98,12 @@ def _values(plan):
     return np.unique(np.concatenate([np.asarray(x, float) for x in got])) if got else np.asarray([])
 
 
+def _in_other_units(v: float, step: float, said: str) -> list[tuple[float, float]]:
+    """The measure as its data may hold it: "15.6 km" was a column of metres, 15,556."""
+    unit = re.sub(r"^[\d.,\s]+|thousand|million|billion", "", said, flags=re.I).strip().lower()
+    return [(v * k, step * k) for k in OTHER_UNITS.get(unit, ())]
+
+
 def unbacked(plan, texts) -> list[str]:
     import numpy as np
     said = [(v, step, w) for t in texts for v, step, w in numbers(t)]
@@ -105,8 +114,8 @@ def unbacked(plan, texts) -> list[str]:
         return []
     out = []
     for v, step, w in said:
-        i = np.searchsorted(have, [v - 0.5 * step * 1.001, v + 0.5 * step * 1.001])
-        if i[1] <= i[0] and w not in out:
+        ways = [(v, step), *_in_other_units(v, step, w)]
+        if not any(np.diff(np.searchsorted(have, [a - 0.5 * s * 1.001, a + 0.5 * s * 1.001]))[0] > 0 for a, s in ways) and w not in out:
             out.append(w)
     return out
 

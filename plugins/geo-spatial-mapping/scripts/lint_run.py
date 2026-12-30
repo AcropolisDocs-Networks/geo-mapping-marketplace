@@ -21,6 +21,7 @@ it wrote the files.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -132,8 +133,14 @@ def class_edges(plan) -> list[dict]:
             edges = [b for b in (r.get("classes") or []) if isinstance(b, (int, float))]
         if len(edges) >= 3 and (l.spec or {}).get("visible", True) is not False:
             unit = str(((l.spec or {}).get("legend") or {}).get("unit") or ((l.spec or {}).get("legend") or {}).get("title") or "")
-            out.append({"layer": l.id, "edges": [float(e) for e in edges], "unit": "°" if "°" in unit or "degree" in unit.lower() else ""})
+            out.append({"layer": l.id, "edges": [float(e) for e in edges], "unit": "°" if "°" in unit or "degree" in unit.lower() else _unit_of(unit)})
     return out
+
+
+def _unit_of(title: str) -> str:
+    """The unit a key's title ends on ("Median download, Mbps", "Depth (m)"), or ""."""
+    m = re.search(r"(?:,\s*|\(\s*)([A-Za-z%/]{1,8})\s*\)?$", str(title or "").strip())
+    return m[1] if m else ""
 
 
 LEGEND_OFF = "the legend is off but the map has classed or categorical layers"

@@ -92,7 +92,7 @@ class TimelineError(ValueError):
 LEGEND_FULL_S = 6.0          # 5.6.0 (Q-07): the legend is read at full size this long, then steps back
 LEGEND_REDUCE_MIN_S = 15.0   # ...in a video at least this long (a short one keeps it whole)
 LEGEND_SCALE = 0.7           # ...to this share of its size, in its own corner
-LEGEND_FADE_S = 0.6
+LEGEND_FADE_S = 1.2          # ...over this long, growing smaller by even steps
 
 
 def _legend(v, dur: float | None) -> dict:
@@ -965,18 +965,27 @@ def _top_slot(tl: dict, rooms, y_low: float, avoid, y_first: float, H: int, k: f
         return [(x - 14 * k, y - 8 * k, x + w + 14 * k, y + s * 1.3 * len(ls) + 6 * k) for x, y, s, _f, w, ls in got]
     g = tl["story_ground"]
     least = max(9, int(14 * k))
-    low = max((over.under(g, b) for b in boxes(rooms(avoid, least, y_low))), default=0.0)
-    if low < STORY_TOP_GAIN:
+    dots = tl.get("story_dots") or []
+
+    def hides(got):
+        """The most dots one line lies over: dots cover next to none of the ground, however many of them a caption hides."""
+        return max((sum(b[0] <= x <= b[2] and b[1] <= y_ <= b[3] for x, y_ in dots) for b in boxes(got)), default=0)
+    at_foot = rooms(avoid, least, y_low)
+    low, under_low = max((over.under(g, b) for b in boxes(at_foot)), default=0.0), hides(at_foot)
+    many = under_low >= STORY_DOTS
+    if low < STORY_TOP_GAIN and not many:
         return None
     y = y_first + 8 * k
     while y < 0.4 * H:
         got = rooms(avoid, least, y)
         if got and all(q[1] >= y_first - 1.0 and y - q[1] < 1.4 * q[2] for q in got) and not any(_meets(b, avoid) for b in boxes(got)):
-            return y if low - max(over.under(g, b) for b in boxes(got)) >= STORY_TOP_GAIN else None
+            gain = low - max(over.under(g, b) for b in boxes(got))
+            return y if gain >= STORY_TOP_GAIN and hides(got) <= max(under_low, STORY_DOTS) or many and 3 * hides(got) <= under_low and gain > -STORY_TOP_GAIN else None
         y += 12 * k
     return None
 
 
+STORY_DOTS = int(limits.get("story_line_dots_max"))               # a caption over this many of the video's dots looks for another row
 COUNTER_FOLLOW = 0.7          # 3.4.0: the second and later counters of a corner, as a share of the first's size
 COUNTER_MAX_SHARE = 0.04      # 3.4.0 (eval HIER-1): a counter's type at most this share of the frame height
 

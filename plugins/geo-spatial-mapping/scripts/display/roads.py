@@ -3,10 +3,13 @@
     settle(plan, layers)       a line layer with a `highway` column and no classes, colour or width of its own is classed by road group; the notes
     group(v)                   the group of one highway value, by its place in GROUPS
     share(plan)                how much of its full width a road keeps at this scale
+    wanted(plan)               MAP-GND-006: the map's words speak of streets and it draws none
 
 A motorway drawn 1.6 mm wide reads as a motorway on a city map; over a country the same line is kilometres wide and buries the subject.
 """
 from __future__ import annotations
+
+import re
 
 import limits
 
@@ -55,3 +58,22 @@ def settle(plan, layers) -> list[str]:
         notes.append(f"layer '{l.id}': the streets are drawn by road group from OpenStreetMap's highway tag ({', '.join(order)}), the larger "
                      f"roads wider and darker{f', at {k:.0%} of their width at this scale' if k < 1 else ''} (road_classes: false draws them all alike)")
     return notes
+
+
+STREET_WORDS = re.compile(r"\b(streets?|roads?|junctions?|intersections?|highways?|motorways?)\b", re.I)
+
+
+def wanted(plan) -> None:
+    """MAP-GND-006: a city's map whose words speak of streets and that draws none: "found to the street" had no street to be read against."""
+    import map_plan as mp
+    if plan.look == "classic" or mp.scale_denominator(plan) > limits.get("streets_wanted_scale_max") or any(b.get("kind") in ("tiles", "vector-tiles", "wms") for b in plan.basemap or []):
+        return
+    spec, els = plan.spec, plan.spec.get("elements") or {}
+    title = els.get("title") if isinstance(els.get("title"), dict) else {}
+    words = [spec.get("message"), title.get("text"), title.get("subtitle"), *(str(x) for l in plan.layers if l.role != "context" for x in getattr(getattr(l, "cls", None), "labels", None) or [])]
+    drawn = any(l.kind == "line" and STREET_WORDS.search(f"{l.id} {getattr(l, 'title', '')} {(l.provenance or {}).get('source') or ''}") for l in plan.layers)
+    if drawn or not any(STREET_WORDS.search(str(w or "")) for w in words):
+        return
+    plan.findings.append({"id": "MAP-GND-006", "severity": "WARN", "detail": None,
+                          "message": "the map's words speak of streets, and no street is drawn under it: bring them in (gmap.py need add \"main roads\"; the library's "
+                                     "ref.infrastructure.world.road.overture reads a window up to 0.6 degrees wide) or put a tile basemap under the map"})

@@ -138,6 +138,9 @@ def carried(l, geoms: list, view: tuple, px: float | None = None) -> tuple[list,
         did["cut"], did["edge"] = len(over), box.boundary
     coarsest = seen.span / limits.get("page_view_w_px")
     flat = sound(of_kind(flat, l.kind), l.kind)
+    if l.kind == "polygon" and len(flat) and vertices(flat) <= len(flat) * limits.get("page_plain_corners"):
+        # cells and boxes have no corner to spare: 180,000 speed test tiles came out of the lightening as triangles, up to 4 km off
+        return list(zip(rows, flat)), did
     step, out = coarsest / limits.get("page_step_finer"), flat
     while vertices(flat) and step <= coarsest:
         out, did["step"] = lighter(without_specks(flat, step) if l.kind == "polygon" else flat, l.kind, step), step

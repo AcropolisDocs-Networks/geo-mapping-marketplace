@@ -1494,6 +1494,39 @@ def areas_km2(layer):
     return np.nan_to_num(shapely.area(_finite(_moved(arr, src, "EPSG:6933")))) / 1e6
 
 
+def is_grid(layer) -> bool:
+    """Whether the areas of a layer are the cells of one grid: a column of H3 cells, or squares or hexagons of one size nearly throughout."""
+    import numpy as np
+    import shapely
+    if any(str(c).lower() in ("h3", "h3_index", "h3_cell", "hex_id") for c in getattr(layer, "columns", ())):
+        return True
+    arr = np.asarray(layer.geometry.values, dtype=object)
+    if len(arr) < _limit("grid_cells_min") or not (shapely.get_type_id(arr) == 3).all():
+        return False
+    corners = shapely.get_num_coordinates(arr)
+    if not np.isin(corners, (5, 7)).mean() > _limit("grid_cells_alike_min") or len(np.unique(corners)) > 2:
+        return False
+    size = np.asarray(areas_km2(layer), dtype=float)
+    mid = float(np.median(size))
+    return bool(mid > 0 and (np.abs(size / mid - 1) < _limit("grid_cell_size_off")).mean() > _limit("grid_cells_alike_min"))
+
+
+def cells_missing(layer) -> int:
+    """How many cells a grid leaves out inside itself: the holes in the ground its cells cover, in cells. 0 for a grid with none, and for one
+    of more cells than are worth joining."""
+    import numpy as np
+    import shapely
+    arr = np.asarray(layer.geometry.values, dtype=object)
+    if not len(arr) or len(arr) > _limit("grid_holes_cells_max"):
+        return 0
+    size = float(np.median(shapely.area(arr)))
+    if size <= 0:
+        return 0
+    whole = shapely.get_parts(shapely.union_all(shapely.make_valid(arr), grid_size=0.01 * size ** 0.5))
+    holes = [shapely.area(shapely.polygons(r)) for p in whole if p.geom_type == "Polygon" for r in p.interiors]
+    return int(sum(round(h / size) for h in holes if h > 0.6 * size))
+
+
 def inside_points(layer):
     """One point inside each shape, in its largest part by ground area: the point that stands for a realm of a mainland and islands is on the mainland.
     A line or a point is as shapely places it. A GeoSeries with the layer's own index and projection."""

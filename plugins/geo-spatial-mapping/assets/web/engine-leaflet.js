@@ -74,7 +74,7 @@
 
     // the page's opening view (view.js): the box whole in the part of the map that nothing lies over, at its own zoom and not a rounded one
     E.resetView = function () {
-      var el = map.getContainer(), r = gmapView.room(el, cfg), l = gmapView.withLabels(cfg, data, cfg.bounds), snap = map.options.zoomSnap;
+      var el = map.getContainer(), r = gmapView.room(el, cfg), l = gmapView.first(cfg, r, gmapView.withLabels(cfg, data, cfg.bounds)), snap = map.options.zoomSnap;
       gmapView.clear(r, cfg, data, l.box, l.label);
       var o = gmapView.opening(l.box, r, [cfg.minZoom, cfg.maxZoom]);
       map.options.zoomSnap = 0;

@@ -1,9 +1,9 @@
 id: ref.terrain.arctic.dem.arcticdem
 type: terrain
-rev: 2
+rev: 3
 status: active
-title: ArcticDEM mosaic v4.1 (32 m), the Arctic above 60 N
-summary: 'The Polar Geospatial Center''s ArcticDEM Mosaic v4.1, 32 m tiles on AWS read by range: the relief source at the pole from 3.1.0, its voids filled
+title: ArcticDEM mosaic v4.1 (2, 10 and 32 m), the Arctic above 60 N
+summary: 'The Polar Geospatial Center''s ArcticDEM Mosaic v4.1, its 2 m, 10 m and 32 m tiles on AWS read by range: the relief source at the pole from 3.1.0, its voids filled
   by the next source.'
 tags:
   geography:
@@ -47,7 +47,7 @@ avoid_when:
 crs: EPSG:3413
 capability:
   coverage: arctic
-  resolution_m: 32
+  resolution_m: 2
 delivery:
   mode: fetch
   url_template: https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/arcticdem/mosaics/v4.1/32m/{tile}/{tile}_32m_v4.1_dem.tif
@@ -84,3 +84,6 @@ maintenance:
   - rev: 2
     date: '2026-12-25'
     note: 'What the source can give, as fields the source sheet and the build read (capability): land north of 60 N.'
+  - rev: 3
+    date: '2026-12-30'
+    note: 'The 10 m and 2 m mosaics are read when the map asks for a finer cell than 32 m; one file of each was opened on 2026-12-30.'

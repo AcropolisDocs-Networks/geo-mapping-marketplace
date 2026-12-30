@@ -65,7 +65,7 @@ def _note(part: dict) -> str:
     text = " ".join(part.get("printed") or [])
     for n in part.get("notices") or []:
         text = text.replace(n, " ").replace(n.rstrip("."), " ")
-    return " ".join(text.split())
+    return " ".join(re.sub(r"\b[Ll]and of [^.;]+", " ", text).split())     # says whose land is drawn (credits._lands_of), and is no second credit
 
 
 def credits(part: dict, where: str = "") -> list[dict]:

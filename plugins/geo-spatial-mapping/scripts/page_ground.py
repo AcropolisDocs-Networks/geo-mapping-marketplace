@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 
 import geom as gk
 import limits
@@ -26,14 +27,50 @@ SHORE_PX, SHORE_OPACITY = 0.7, 0.8
 US = gk.Bounds(165.0, 15.0, -60.0, 72.0)          # a window inside this has the states of the United States, where one of them reaches it
 
 
-def resolution(window) -> tuple[str, str, str, str, int]:
+def _outlines(ref: str):
+    """The outlines of a library entry; a job whose step reads the ground (GMAP_READ_GROUND) fetches those that are not here yet, any other
+    build stays offline."""
+    try:
+        return mp.load_ref_layer(ref)
+    except Exception:  # noqa: BLE001 - not here yet
+        if os.environ.get("GMAP_READ_GROUND") != "1" or os.environ.get("GMAP_OFFLINE") == "1":
+            raise
+    import ref_fetch
+    ref_fetch.fetch_entry(ref)
+    return mp.load_ref_layer(ref)
+
+
+def _close_up(plan) -> bool:
+    """Whether a page of a whole country is made to be read at a town's zoom too: a layer of its data is drawn only past the zoom where the 1:50m
+    outlines fade. Those tiles were cut to triangles by a coast of three straight lines."""
+    return any(float(((l.spec or {}).get("zoom_range") or {}).get("min") or 0) >= DETAIL_ZOOM["50m"] for l in getattr(plan, "layers", None) or [])
+
+
+def _carries(ref: str, window) -> bool:
+    """Whether a page can hold these outlines inside the window its finer ground is cut to."""
+    import shapely
+    gdf, _e = _outlines(ref)
+    seen = gk.degrees(gdf).geometry.values
+    box = view_room(gk.Bounds.parse(window)).to_geometry()
+    pts = shapely.get_coordinates(shapely.clip_by_rect(seen[shapely.intersects(seen, box)], *box.bounds))
+    return len(pts) * 18 / 1024 <= DETAIL_MAX_KB                  # a pair of numbers of five decimals takes about 18 characters
+
+
+def resolution(window, close_up: bool = False) -> tuple[str, str, str, str, int]:
     """(resolution, countries entry, lakes entry, US states entry, coordinate decimals) for a page of this window."""
     import webmap
     fz = webmap.fit_zoom(gk.Bounds.parse(window).unrolled())
     R = mp.BASEMAP_REFS
+    if close_up and FIT_50M <= fz < FIT_10M:
+        try:
+            if _carries(R["countries_10"], window):
+                mp.load_ref_layer(R["lakes10"])
+                return "10m", R["countries_10"], R["lakes10"], R["states5m"], 4
+        except Exception:  # noqa: BLE001 - not cached here: the ground of the opening view
+            pass
     if fz >= FIT_10M:
         try:
-            mp.load_ref_layer(R["countries_10"])
+            _outlines(R["countries_10"])
             return "10m", R["countries_10"], R["lakes10"], R["states5m"], 5
         except Exception:  # noqa: BLE001 - not cached here: the 1:50m ground, which ships with the plugin
             pass
@@ -141,7 +178,7 @@ def carried(plan) -> tuple[list[dict], dict, list[dict]]:
     t = plan.tokens
     window = mp.ground_window(plan)
     # the ground at the page's scale, not always 1:110m (whose borders are kilometres off under a page of one massif): 1:50m from a regional window, 1:10m (when its file is here) from a local one, cut to a window round the map; 1:110m otherwise
-    res, cref, lref, sref, nd = resolution(window)
+    res, cref, lref, sref, nd = resolution(window, _close_up(plan))
     plan._web_bundled = {"resolution": res, "detail_zoom": DETAIL_ZOOM[res]}
     import webmap
     if webmap._is_cartogram(plan.spec):

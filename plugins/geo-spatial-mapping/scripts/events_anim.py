@@ -749,6 +749,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     intro_f = min(n - 2, round(intro * fps))
     win = report["map_window"]
 
+    bared = []                                             # the map with no key at all
+
     def key_back():
         """The map with its key at the small size it steps back to, and that key's place (None, None when the key stays whole)."""
         if not ((tl.get("legend") or {}).get("reduce") and ((report.get("overlays") or {}).get("legend") or {}).get("rect_mm")):
@@ -757,6 +759,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         if k_ > KEY_WHOLE:
             return None, None
         bare = without_key(plan, base.size)
+        bared[:] = [bare]
         got = reduced_legend_base(base, bare, report, dpi / 25.4, k_) if bare is not None else (None, None)
         if got[0] is None and not any(f["id"] == "MAP-OUT-013" for f in tl["findings"]):
             tl["findings"].append({"id": "MAP-OUT-013", "severity": "INFO", "detail": None,
@@ -765,16 +768,21 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
             tl["legend"]["scale"] = round(k_, 3)
         return got if got[0] is not None else (None, None)
     small_base, small_key = key_back()
+    between = {}                                          # the last map with the key on its way from one size to the other
 
     def base_at(t_):
-        """5.6.0 (Q-07): the map under the frame at time t_: whole key first, then the key set back (a short cross-fade between)."""
+        """5.6.0 (Q-07): the map under the frame at time t_: whole key first, then the key set back, drawn at every size between: a cross-fade of
+        a large key and a small one read as a jump."""
         m_ = tlm.legend_mix(tl, t_) if small_base is not None else 0.0
         if m_ <= 0.0:
             return base
         if m_ >= 1.0:
             return small_base
-        from PIL import Image
-        return Image.blend(base, small_base, m_)
+        k_ = key_size_at(tl["legend"]["scale"], m_)
+        if between.get("scale") != k_:
+            got = reduced_legend_base(base, bared[0], report, dpi / 25.4, k_)[0]
+            between.update(scale=k_, map=got if got is not None else base)
+        return between["map"]
     ppm = dpi / 25.4
     events, kind, clipped = [], "number", 0
     if layer:
@@ -881,6 +889,8 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
         heat["words"] = ha.period_words([p["value"] for p in heat["periods"]])
         if counter == "{n} events":
             counter = "{period}: {n} " + counted_noun(plan, layer)
+    elif counter == "{n} events" and events:
+        counter = running_total(counted_noun(plan, layer))
     try:
         tlm.resolve_periods(tl, heat and heat.get("periods"), fade)
     except tlm.TimelineError as ex:
@@ -941,6 +951,7 @@ def _run(spec_path, out_dir, *, layer: str | None = None, time_field: str | None
     if tl["story"]:
         # 5.29.0 (first pass 5-48, 5-p25-26): the story line lay on the county it told about, with room at the top of the map
         tl["story_ground"] = over.ground(over.shapes(plan, win["crs"]), [win["extent"]], frame_px, base.size)
+        tl["story_dots"] = [e["px"] for e in events]
         if counter and (events or heat):                   # ...and over the running count (23-42)
             avoid.append(counter_box(counter, font, at, counter_width(counter, font, events, heat, date_text)))
     if chart and chart.get("position", "auto") == "auto" and chart.get("_busy") is None:
@@ -1283,6 +1294,16 @@ def without_key(plan, px: tuple[int, int]):
 
 
 KEY_WHOLE = limits.get("video_key_step_min")   # a key that can step back by less than this stays at its full size
+
+
+def key_size_at(small: float, done: float) -> float:
+    """The size of a video's key on its way back, `done` of the way (0 to 1) from whole to `small`: slow to start and slow to end."""
+    return round(1.0 - (1.0 - small) * done * done * (3 - 2 * done), 3)
+
+
+def running_total(noun: str) -> str:
+    """The words of the default counter: a count that grows through the video says that it is one."""
+    return "{n} " + noun + " so far"
 
 
 def key_scale(svg: str | None, want: float) -> float:

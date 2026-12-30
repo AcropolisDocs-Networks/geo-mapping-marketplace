@@ -424,6 +424,39 @@ limits:
     side: min
     value: 0.12
 
+  asked_edge_share_max:
+    says: How much of its narrower areas a layer's bounds, at a width the MapSpec asks for, may cover before the build says so.
+    unit: share
+    side: max
+    value: 0.15
+
+  phone_opens_nearer_max:
+    says: How many times nearer than its whole frame a phone opens a map whose data is a strip across the screen.
+    unit: ratio
+    side: max
+    value: 1.5
+    read_by: [page_frame.PHONE_NEARER]
+
+  phone_opens_holds_min:
+    says: How much of the data the part of the frame a phone opens on holds at least.
+    unit: share
+    side: min
+    value: 0.95
+    read_by: [page_frame.PHONE_HOLDS]
+
+  phone_opens_class_min:
+    says: How much of each class of the data that part holds at least.
+    unit: share
+    side: min
+    value: 0.8
+    read_by: [page_frame.PHONE_CLASS]
+
+  grid_holes_cells_max:
+    says: The most cells a grid may have for its holes to be looked for.
+    unit: count
+    side: max
+    value: 60000
+
   outline_edge_min_px:
     says: The thinnest edge a layer drawn as an outline keeps on a page, at any zoom.
     unit: px
@@ -513,6 +546,67 @@ limits:
     unit: seconds
     side: min
     value: 10.0
+
+  chart_panel_height_min:
+    says: How low a video's chart panel gets, as a share of its usual height, to stand clear of what the map shows.
+    unit: share
+    side: min
+    value: 0.7
+
+  grid_cells_min:
+    says: Areas of one size and shape count as the cells of a grid from this many.
+    unit: count
+    side: min
+    value: 20
+
+  grid_cell_size_off:
+    says: How far the size of a grid's cell may lie from the middle size, as a share, for the areas to count as one grid.
+    unit: share
+    side: max
+    value: 0.35
+
+  grid_cells_alike_min:
+    says: The share of a layer's areas that must have a cell's corners and size for the layer to count as one grid.
+    unit: share
+    side: min
+    value: 0.95
+
+  grid_square_px:
+    says: The side of the squares a page draws a grid in at zooms where its cells are smaller than they can be seen.
+    unit: px
+    side: min
+    value: 2
+
+  grid_cell_own_px:
+    says: How wide a grid's cells are on a page at the zoom where they begin to be drawn themselves.
+    unit: px
+    side: min
+    value: 2
+
+  grid_own_zooms_count:
+    says: For how many zooms a page's own grid cells are written; the last is enlarged from there on, and a square loses nothing by it.
+    unit: count
+    side: max
+    value: 1
+
+  clear_places_count:
+    says: How many places along the edge of the map are tried from each corner for an element that is to stand clear of the data.
+    unit: count
+    side: max
+    value: 6
+
+  flight_mark_scale:
+    says: How many times their size on the page a flight over it draws the page's names, symbols and lines, on a frame 720 pixels high.
+    unit: ratio
+    side: min
+    value: 2.0
+    read_by: [flythrough.MARK_SCALE]
+
+  story_line_dots_max:
+    says: How many of a video's dots a caption may lie over before it looks for another row.
+    unit: count
+    side: max
+    value: 2
 
   chart_panel_width_min:
     says: How narrow a video's chart panel gets, as a share of its usual width, to stand on open water instead of on land.
@@ -1052,6 +1146,24 @@ limits:
     side: min
     value: 85
 
+  data_lean_max:
+    says: Where the data is moved from under the elements, the room above it and below it differ by no more of the sheet's height, if the elements allow it.
+    unit: share
+    side: max
+    value: 0.2
+
+  clear_element_room_mm:
+    says: An element of the map that is to stand clear (a detail inset's scale bar) keeps this far from the data.
+    unit: mm
+    side: min
+    value: 3
+
+  streets_wanted_scale_max:
+    says: On a map closer than one to this, words that speak of streets want streets drawn.
+    unit: count
+    side: max
+    value: 250000
+
   wide_roads_scale_min:
     says: On a map closer than one to this, the highways of the wide-scale file are too coarse to draw.
     unit: count
@@ -1404,6 +1516,20 @@ limits:
     side: max
     value: 12
     read_by: [map_render.LOCATOR_NEAR_ZOOM]
+
+  window_edge_share:
+    says: How much of each edge of the map's frame holds data when the map is a window onto more.
+    unit: share
+    side: min
+    value: 0.1
+    read_by: [layout.WINDOW_EDGE_SHARE]
+
+  window_locator_cover_max:
+    says: How much of the data a locator may lie over on a map that is a window onto more, where no corner is clear.
+    unit: share
+    side: max
+    value: 0.12
+    read_by: [layout.WINDOW_LOCATOR_COVER]
 
   locator_around_most:
     says: The same for an area given to the locator (every page of an atlas on one locator); past it the page's own locator is drawn.
@@ -2485,11 +2611,35 @@ limits:
     value: 0.03
     read_by: [page_names.SAME_PLACE_SHARE]
 
+  page_plain_corners:
+    says: Areas with no more corners than this on average (squares, hexagons, boxes) go on a page as they are, however many there are.
+    unit: count
+    side: max
+    value: 8
+
+  relief_under_picture:
+    says: The share of its strength the relief of a pitched page keeps under a classed picture draped on it.
+    unit: share
+    side: max
+    value: 0.6
+
+  veil_round_picture:
+    says: How strongly the land's colour covers the relief outside a picture draped on a pitched page's terrain.
+    unit: share
+    side: min
+    value: 0.5
+
   small_cell_mm:
     says: The width of a grid's cell on the sheet under which its colour is read as a dot's is.
     unit: mm
     side: max
-    value: 2.5
+    value: 3
+
+  samples_few:
+    says: The median count of tests or samples behind a grid's cells under which the key says how few they are.
+    unit: count
+    side: max
+    value: 10
 
   overlay_parts_max:
     says: The most parts of one area that are tested against each other; one in more parts is looked at part by part.

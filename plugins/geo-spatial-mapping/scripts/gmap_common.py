@@ -542,7 +542,38 @@ def dump_mapspec(spec) -> str:
 
 def load_mapspec_text(text: str):
     import yaml
-    return normalize_roles(bool_keys_back(yaml.load(text, Loader=_mapspec_loader())))
+    return normalize_roles(composed_letters(bool_keys_back(yaml.load(text, Loader=_mapspec_loader()))))
+
+
+NOT_WORDS = ("path", "file", "dem", "url", "spec")
+
+
+def composed_letters(obj, key=None):
+    """Words with each accent and its letter as one character. "Siŋŋičohkka" came with a loose caron, no typeface here draws one, and the map
+    read "Siŋŋi  ohkka". A path stays as written: it names a file."""
+    import unicodedata
+    if isinstance(obj, str):
+        return obj if key in NOT_WORDS or obj.isascii() else unicodedata.normalize("NFC", obj)
+    if isinstance(obj, dict):
+        return {k: composed_letters(v, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [composed_letters(v, key) for v in obj]
+    return obj
+
+
+def composed_columns(gdf):
+    """The text columns of a layer with composed_letters; the layer itself when nothing changes."""
+    import unicodedata
+    out = gdf
+    active = getattr(gdf, "_geometry_column_name", None)
+    for c in gdf.columns:
+        if c == active or not (gdf[c].dtype == object or str(gdf[c].dtype) in ("str", "string")):
+            continue
+        loose = [isinstance(v, str) and not v.isascii() and not unicodedata.is_normalized("NFC", v) for v in gdf[c]]
+        if any(loose):
+            out = gdf.copy() if out is gdf else out
+            out[c] = [unicodedata.normalize("NFC", v) if w else v for v, w in zip(gdf[c], loose)]
+    return out
 
 
 def bool_keys_back(obj):

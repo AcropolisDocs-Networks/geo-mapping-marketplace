@@ -248,6 +248,84 @@ def wait_ready(pg, errs: list, timeout_ms: int, *, grace_ms: int = 4000) -> bool
     return False
 
 
+ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+
+
+def _at_size(br, page: Path, out_dir: Path | None, screenshots: bool, timeout_ms: int, w: int, h: int, size: str) -> dict:
+    """The page measured at one window size -> {findings, sizes, seen, popups?, ground?, stopped?}."""
+    out: dict = {"findings": [], "sizes": [], "seen": []}
+    touch = size == "phone"
+    ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, has_touch=touch, is_mobile=touch)
+    ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:")) else r.fulfill(status=204, body=b""))
+    pg = ctx.new_page()
+    errs: list[str] = []
+    pg.on("pageerror", lambda e, errs=errs: errs.append(str(e).splitlines()[0][:200] if str(e) else "an error with no message"))
+    pg.goto(page.as_uri())
+    if not wait_ready(pg, errs, timeout_ms):
+        # a page whose script stopped never becomes ready. The check waited the full 90 s, then filed an
+        # INFO "could not run", and a blank map went out as 0 BLOCK
+        said = f"its script stopped: {errs[0]}" if errs else f"it was not ready after {timeout_ms / 1000:.0f} s"
+        out["findings"].append(finding("MAP-WEB-051", "BLOCK", f"the page does not work in a browser ({said}); a reader sees no map"))
+        ctx.close()
+        out["sizes"].append({"size": size, "width": w, "height": h, "states": []})
+        return {**out, "stopped": True}
+    pg.wait_for_timeout(800)
+    try:                                     # the map drawn whole before it is photographed
+        pg.evaluate(IDLE, min(int(timeout_ms), 15000))
+    except Exception:  # noqa: BLE001 - measured as it stands
+        pass
+    try:                                     # 5.27.0: the page's own account of what it shows, at its opening view (invariants.py)
+        out["seen"].append({"size": size, "state": pg.evaluate("window.__gmap ? window.__gmap.state() : null")})
+    except Exception:  # noqa: BLE001 - a page of an earlier edition has none
+        pass
+    states = []
+
+    def snap(state):
+        m = pg.evaluate(JS_MEASURE, FRAME)
+        out["findings"] += judge(m, size=size, state=state, touch=touch)
+        shot = None
+        if out_dir and screenshots:
+            shot = f"layout_{size}_{state.replace(' ', '-')}.png"
+            pg.screenshot(path=str(out_dir / shot))
+        states.append({"state": state, "boxes": m["boxes"], "map_share": m.get("map_share"), "targets": m.get("targets") or [], "screenshot": shot})
+    has_panel = pg.evaluate("!!document.getElementById('gm-panel')")
+    if touch:
+        snap("sheet peek")
+        if has_panel:
+            for s in ("half", "full"):
+                pg.click("#gm-handle")
+                pg.wait_for_timeout(500)
+                snap(f"sheet {s}")
+            pg.click("#gm-handle")
+            pg.wait_for_timeout(400)
+    else:
+        snap("panel open" if has_panel else "no panel")
+        n = pg.evaluate("(window.gmapPage && window.gmapPage.story) ? JSON.parse(document.getElementById('gmap-config').textContent).story.chapters.length : 0")
+        for i in range(1, n):
+            pg.evaluate(f"window.gmapPage.story.go({i})")
+            pg.wait_for_timeout(400)
+            snap(f"chapter {i + 1}")
+        if pg.evaluate("!!document.getElementById('gm-time-play')"):
+            pg.click("#gm-time-play")
+            pg.wait_for_timeout(600)
+            snap("playing")
+            pg.click("#gm-time-play")
+        if has_panel:
+            pg.keyboard.press("[")
+            pg.wait_for_timeout(600)
+            snap("panel collapsed")
+        try:                                 # what a click answers, and the ground at closer zooms (MAP-INV-701, 702)
+            out["popups"] = pg.evaluate("window.__gmap && window.__gmap.answers ? window.__gmap.answers() : []")
+            out["ground"] = ground_drawn(pg)
+        except Exception:  # noqa: BLE001 - not measured
+            pass
+    if errs:
+        out["findings"].append(finding("MAP-WEB-051", "WARN", f"the page's script raised an error in a browser: {errs[0]}"))
+    out["sizes"].append({"size": size, "width": w, "height": h, "states": states})
+    ctx.close()
+    return out
+
+
 def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, timeout_ms: int = 90_000) -> dict:
     """-> {"findings": [...], "report": {...}, "skipped": reason or None}"""
     why = available()
@@ -261,86 +339,40 @@ def check(page: Path, out_dir: Path | None = None, *, screenshots: bool = True, 
     fs: list[dict] = []
     seen = set()
 
-    def add(items):
-        for f in items:
-            k = (f["id"], f["message"])
-            if k not in seen:
+    def take(got: dict) -> bool:
+        """One size's answer into the report; True where the page stopped, so no other size is worth opening."""
+        for f in got["findings"]:
+            if (k := (f["id"], f["message"])) not in seen:
                 seen.add(k)
                 fs.append(f)
-    try:
-        with sync_playwright() as pw:
-            br = gc.launch_chromium(pw, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-            for w, h, size in SIZES:
-                touch = size == "phone"
-                ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, has_touch=touch, is_mobile=touch)
-                ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:")) else r.fulfill(status=204, body=b""))
-                pg = ctx.new_page()
-                errs: list[str] = []
-                pg.on("pageerror", lambda e, errs=errs: errs.append(str(e).splitlines()[0][:200] if str(e) else "an error with no message"))
-                pg.goto(page.as_uri())
-                if not wait_ready(pg, errs, timeout_ms):
-                    # 5.25.16 (run 23, item 69): a page whose script stopped never becomes ready. The check waited the full 90 s, then filed an
-                    # INFO "could not run", and a blank map went out as 0 BLOCK
-                    said = f"its script stopped: {errs[0]}" if errs else f"it was not ready after {timeout_ms / 1000:.0f} s"
-                    add([finding("MAP-WEB-051", "BLOCK", f"the page does not work in a browser ({said}); a reader sees no map")])
-                    ctx.close()
-                    rep["sizes"].append({"size": size, "width": w, "height": h, "states": []})
-                    break
-                pg.wait_for_timeout(800)
-                try:                                     # 5.25.10 (run day 18, issue 54-16): the map drawn whole before it is photographed
-                    pg.evaluate(IDLE, min(int(timeout_ms), 15000))
-                except Exception:  # noqa: BLE001 - measured as it stands
-                    pass
-                try:                                     # 5.27.0: the page's own account of what it shows, at its opening view (invariants.py)
-                    rep.setdefault("seen", []).append({"size": size, "state": pg.evaluate("window.__gmap ? window.__gmap.state() : null")})
-                except Exception:  # noqa: BLE001 - a page of an earlier edition has none
-                    pass
-                states = []
+        rep["sizes"] += got["sizes"]
+        if got["seen"]:
+            rep.setdefault("seen", []).extend(got["seen"])
+        rep.update({k: got[k] for k in ("popups", "ground") if k in got})
+        return bool(got.get("stopped"))
 
-                def snap(state):
-                    m = pg.evaluate(JS_MEASURE, FRAME)
-                    add(judge(m, size=size, state=state, touch=touch))
-                    shot = None
-                    if out_dir and screenshots:
-                        shot = f"layout_{size}_{state.replace(' ', '-')}.png"
-                        pg.screenshot(path=str(out_dir / shot))
-                    states.append({"state": state, "boxes": m["boxes"], "map_share": m.get("map_share"), "targets": m.get("targets") or [], "screenshot": shot})
-                has_panel = pg.evaluate("!!document.getElementById('gm-panel')")
-                if touch:
-                    snap("sheet peek")
-                    if has_panel:
-                        for s in ("half", "full"):
-                            pg.click("#gm-handle")
-                            pg.wait_for_timeout(500)
-                            snap(f"sheet {s}")
-                        pg.click("#gm-handle")
-                        pg.wait_for_timeout(400)
-                else:
-                    snap("panel open" if has_panel else "no panel")
-                    n = pg.evaluate("(window.gmapPage && window.gmapPage.story) ? JSON.parse(document.getElementById('gmap-config').textContent).story.chapters.length : 0")
-                    for i in range(1, n):
-                        pg.evaluate(f"window.gmapPage.story.go({i})")
-                        pg.wait_for_timeout(400)
-                        snap(f"chapter {i + 1}")
-                    if pg.evaluate("!!document.getElementById('gm-time-play')"):
-                        pg.click("#gm-time-play")
-                        pg.wait_for_timeout(600)
-                        snap("playing")
-                        pg.click("#gm-time-play")
-                    if has_panel:
-                        pg.keyboard.press("[")
-                        pg.wait_for_timeout(600)
-                        snap("panel collapsed")
-                    try:                                 # what a click answers, and the ground at closer zooms (MAP-INV-701, 702)
-                        rep["popups"] = pg.evaluate("window.__gmap && window.__gmap.answers ? window.__gmap.answers() : []")
-                        rep["ground"] = ground_drawn(pg)
-                    except Exception:  # noqa: BLE001 - not measured
-                        pass
-                if errs:
-                    add([finding("MAP-WEB-051", "WARN", f"the page's script raised an error in a browser: {errs[0]}")])
-                rep["sizes"].append({"size": size, "width": w, "height": h, "states": states})
-                ctx.close()
-            br.close()
+    def alone(one) -> dict:
+        with sync_playwright() as pw:
+            br = gc.launch_chromium(pw, args=ARGS)
+            try:
+                return _at_size(br, page, out_dir, screenshots, timeout_ms, *one)
+            finally:
+                br.close()
+    try:
+        if '"view3d"' in page.read_text(encoding="utf-8", errors="replace"):
+            # a tilted page with no graphics card takes a minute and a half a window, most of it waiting: a browser each, side by side
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(len(SIZES)) as ex:
+                for got in ex.map(alone, SIZES):
+                    if take(got):
+                        break
+        else:
+            with sync_playwright() as pw:
+                br = gc.launch_chromium(pw, args=ARGS)
+                for one in SIZES:
+                    if take(_at_size(br, page, out_dir, screenshots, timeout_ms, *one)):
+                        break
+                br.close()
     except Exception as ex:  # noqa: BLE001 - a page the browser cannot open is reported, never a crash of the build
         return {"findings": [finding("MAP-WEB-039", "INFO", f"the layout check could not run ({str(ex).splitlines()[0][:160]})")], "report": rep, "skipped": str(ex)[:200]}
     rep["findings"] = fs

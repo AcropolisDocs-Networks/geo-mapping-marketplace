@@ -562,6 +562,8 @@ def _drop_outside_region(plan, l) -> None:
         rg = reg.geometry.buffer(0.002)
         inside = _gpd.GeoSeries(g4.geometry.representative_point(), crs="EPSG:4326").within(rg).to_numpy()
         inside = inside | _mostly_in_region(g4, reg.geometry, ~inside)
+        if not inside.all() and gk.is_grid(g4):             # a cell of a grid on the coast or an island belongs to the land it touches, wherever its middle falls
+            inside = inside | g4.geometry.intersects(rg).to_numpy()
         if not inside.all() and "Natural Earth" in str(getattr(reg, "sources", "")):
             # A generalized outline is off by a few kilometres. Data that stays that near it all round is the region's own, drawn more finely
             import region as _region
@@ -2475,6 +2477,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             plans[lid].draw = draw and (keep_hidden or ly.get("visible", True) is not False)
             continue
         gdf, entry, assumed, io_notes, cap = load_source(ly, base, window=lambda ly=ly: map_sources.window(spec, tpl, ly, loaded, base))
+        gdf = gc.composed_columns(gdf)
         if entry and not cap:
             gdf, clip_note = clip_ref_points(gdf, entry, spec, tpl)
             if clip_note:
@@ -2911,7 +2914,13 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
             b_["gdf"] = past.lakes(plan, b_.get("gdf"))
     past.to_coast(plan)
     add_context(plan)
+    street_groups.wanted(plan)                        # words that speak of streets on a map that draws none
     apart.settle(plan)                        # areas and the points on them, each to be seen
+    if plan.look != "classic":
+        for l in layers:
+            layer_style.says_blank(l)
+            layer_style.says_which_way(l)
+            layer_style.says_how_many(l)
     edges.settle(plan)                        # an edge never covers the areas it goes round
     order.settle(plan)                        # a layer another would bury is drawn over it
     mapkey.settle_plan(plan)                  # each key's swatches from the marks as they are now drawn, over what they are drawn on
@@ -3731,7 +3740,7 @@ def _load_basemap_any(plan: Plan, tiles_rec: dict | None = None, explained: bool
     key = json.dumps([plan.crs, [round(float(v), 4) for v in plan.extent], [rect.x0, rect.y0, rect.w, rect.h], plan.spec.get("basemap"), plan.spec.get("context"),
                       (plan.spec.get("elements") or {}).get("context"), (plan.spec.get("extent") or {}).get("padding_pct"),
                       ["points" if l.wedge_info else l.role for l in plan.layers], bool(map_raster.needs_ground(plan.spec)), (tiles_rec or {}).get("sha256"),
-                      str(vector_file) if vector_file else None, bool(explained)], sort_keys=True, default=str)
+                      str(vector_file) if vector_file else None, bool(explained), getattr(plan, "window_override", None)], sort_keys=True, default=str)
     hit = _SESSION["ground"].get(key)
     if hit is None:
         n0, f0, c0 = len(plan.notes), len(plan.findings), dict(plan.crs_info)

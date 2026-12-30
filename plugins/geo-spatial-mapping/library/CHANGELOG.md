@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-30
+
+- `ref.terrain.antarctica.dem.rema` rev 3: The 10 m and 2 m mosaics are read when the map asks for a finer cell than 32 m; one file of each was opened on 2026-12-30.
+- `ref.terrain.arctic.dem.arcticdem` rev 3: The 10 m and 2 m mosaics are read when the map asks for a finer cell than 32 m; one file of each was opened on 2026-12-30.
+
 ## 2026-12-29
 
 - `ref.boundary.us.protected.usfs-forests` rev 2: Ten times finer outlines (0.001 degree, 5.0 MB, 112 forests, read on 2026-12-29), and the columns as the service names them.

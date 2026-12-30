@@ -518,7 +518,7 @@ def _span_deg(extent) -> float:
 # as the 100 m ballpark of an unknown pair ("about 2.6 mm on this map", a WARN on every Mount Fuji map)
 ITRF_ALIGNED = ("japanese geodetic datum 2000", "japanese geodetic datum 2011", "geocentric datum of australia 2020", "sirgas",
                 "new zealand geodetic datum 2000", "china 2000", "china geodetic coordinate system 2000", "korean geodetic datum 2002",
-                "european terrestrial reference system 1989", "reseau geodesique francais 1993", "rgf93", "geocentric datum of australia 1994",
+                "european terrestrial reference system 1989", "etrs89", "sweref99", "estonia 1997", "islands net", "posiciones geodesicas argentinas", "reseau geodesique francais 1993", "rgf93", "geocentric datum of australia 1994",
                 "hartebeesthoek94", "mexico itrf", "philippine reference system 1992")
 
 

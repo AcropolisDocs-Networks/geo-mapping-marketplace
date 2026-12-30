@@ -33,6 +33,7 @@ The hidden accreditation goes into the MP4 metadata, never into a frame.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
@@ -48,10 +49,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gmap_common as gc  # noqa: E402
 import timeline as tlm  # noqa: E402
+import limits  # noqa: E402
 import video_text  # noqa: E402
 import video_key  # noqa: E402
 from display import visibility  # noqa: E402
 
+MARK_SCALE = limits.get("flight_mark_scale")
 SIZES = {"1280x720": (1280, 720), "1920x1080": (1920, 1080), "1080x1350": (1080, 1350)}
 DRAFT = {"size": (640, 360), "fps": 12.5}
 R = 6378137.0
@@ -643,6 +646,22 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     return Image.alpha_composite(im, over).convert("RGB"), placed
 
 
+def hud_boxes(wh, *, title, mode: str, credits: str, tokens: dict, date_text, key, relief) -> list[list[float]]:
+    """Where the HUD stands on every frame: the title with its lines, the credit band and the key."""
+    from PIL import Image, ImageChops
+    blank = Image.new("RGB", tuple(wh), (128, 128, 128))
+    lines = [x for x in ("00.0 km" if mode == "path" else None, relief) if x]
+    info: dict = {}
+    seen = ImageChops.difference(hud(blank.copy(), title=title, lines=lines, credits="", tokens=tokens, info=info)[0], blank).getbbox()
+    out = [[float(v) for v in seen]] if seen else []
+    hud(blank.copy(), title=None, lines=[], credits=credits, tokens=tokens, info=info, date_text=date_text)
+    if info.get("band_px"):
+        out.append([0.0, float(wh[1] - info["band_px"]), float(wh[0]), float(wh[1])])
+    if room := key(info.get("band_px") or 0):
+        out.append([float(v) for v in room])
+    return out
+
+
 def relief_line(cfg: dict) -> str | None:
     """5.25.11 (run 18, issue 54-26): a frame of exaggerated terrain says so (the page says it in its notes; the video had no word of it)."""
     v = (cfg or {}).get("view3d") or {}
@@ -709,6 +728,23 @@ def playwright_ok() -> str | None:
         return "the flythrough needs Playwright and its Chromium: pip install playwright, then python -m playwright install chromium"
 
 
+ENLARGE_JS = """(k) => {
+  const m = window.__gmMap, by = (v) => {
+    if (typeof v === 'number') return v * k;
+    if (!Array.isArray(v)) return v;
+    if (v[0] === 'interpolate') return v[1][0] === 'exponential' && v[1][1] === 2 ? v : v.map((x, i) => i > 3 && i % 2 === 0 ? by(x) : x);
+    if (v[0] === 'step') return v.map((x, i) => i > 1 && i % 2 === 0 ? by(x) : x);
+    return ['*', k, v]; };
+  const of = {symbol: [['Layout', 'text-size', 16], ['Layout', 'icon-size', 1]], line: [['Paint', 'line-width', 1]],
+              circle: [['Paint', 'circle-radius', 5], ['Paint', 'circle-stroke-width', 0]]};
+  (m.getStyle().layers || []).forEach((l) => (of[l.type] || []).forEach(([kind, name, usual]) => {
+    if (name === 'icon-size' && !(l.layout || {})['icon-image']) return;
+    if (name === 'text-size' && !(l.layout || {})['text-field']) return;
+    const now = m['get' + kind + 'Property'](l.id, name);
+    m['set' + kind + 'Property'](l.id, name, by(now == null ? usual : now)); }));
+  window.__gmMarks = k; }"""
+
+
 class Capture:
     """One Chromium page in capture mode; frame(cam) jumps, waits for idle, places the marker and returns the PNG bytes."""
 
@@ -756,6 +792,17 @@ class Capture:
         except Exception:  # noqa: BLE001
             return []
 
+    def keep_clear(self, boxes: list) -> None:
+        """What the video draws over the page, [[x0, y0, x1, y1]] in pixels: a name half under it is not shown (view.js over)."""
+        with contextlib.suppress(Exception):
+            self.page.evaluate("(b) => { window.__gmOver = b.map((r) => ({left: r[0], top: r[1], right: r[2], bottom: r[3]})); }", boxes)
+
+    def enlarge(self, k: float) -> None:
+        """The page's names, symbols and lines drawn `k` times their size: they are set for a reader at a desk, and a peak's name was 9 pixels
+        high on a video that is watched across a room. What is sized to the ground (a base-2 ramp) keeps its size."""
+        with contextlib.suppress(Exception):
+            self.page.evaluate(ENLARGE_JS, k)
+
     def frame(self, cam: dict, marker: bool) -> bytes:
         if self.hooks.get("frame"):              # 1.19.0: on_frame(map, cam) before the camera moves (a layer set per frame)
             self.page.evaluate(f"(cam) => {{ const map = window.__gmMap; {self.hooks['frame']} }}", cam)
@@ -794,7 +841,7 @@ class Capture:
             let mk = document.getElementById('gm-fly-marker');
             if (c.marker) {
               if (!mk) { mk = document.createElement('div'); mk.id = 'gm-fly-marker';
-                mk.setAttribute('style', 'position:fixed;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:3px solid #fff;' +
+                mk.setAttribute('style', 'position:fixed;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:3px solid #fff;transform:scale(' + (window.__gmMarks || 1) + ');' +
                   'background:' + (window.__gmCtx.cfg.tokens.emphasis || 'red') + ';z-index:2147483646;pointer-events:none'); document.body.appendChild(mk); }
               const p = m.project(c.marker); mk.style.left = p.x + 'px'; mk.style.top = p.y + 'px';
             }
@@ -889,8 +936,16 @@ def run(page_html, out_dir, **kw) -> dict:
         _HUD_STYLE = animate._style_of(((json.loads(side.read_text(encoding="utf-8")).get("style") or {}).get("pack")) if side else None)
     except (OSError, ValueError):
         _HUD_STYLE = None
+    def owed(credits: str) -> list[dict]:
+        """The credits the page's sources require and the video would not carry, known before the first frame is drawn."""
+        import terms_register
+        try:
+            recs = made._once(json.loads(side.read_text(encoding="utf-8")).get("records") or []) if side else []
+        except (OSError, ValueError, AttributeError):
+            return []
+        return [f for f in terms_register.build(recs, deliverable="video", stem=Path(page_html).stem, outputs={"video": credits or " "})[1] if f["severity"] == "BLOCK"] if recs else []
     try:
-        rep = _run(page_html, out_dir, **kw)
+        rep = _run(page_html, out_dir, owed=owed, **kw)
     finally:
         style_, _HUD_STYLE = _HUD_STYLE, had
     if rep.get("skipped_reason") or kw.get("warmup_only"):
@@ -953,7 +1008,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
          title: str | None = None, warmup_only: bool = False, capture_factory=None, steady_s: float = STEADY_S, max_turn: float = MAX_TURN,
          timeline=None, poster: str | None = None, web_mb: float = WEB_MB, hooks: dict | None = None, audio=None,
          lookahead_m: float | None = None, smooth_m: float | None = None, rail_m: float | None = None, camera: str | None = None,
-         legend: bool = True) -> dict:
+         legend: bool = True, owed=None) -> dict:
     """Capture, composite and encode. `frames` overrides duration x fps (tests). Returns the report: files, frames done and skipped, the seconds
     a frame took, the findings (MAP-OUT-013 from the read-back, MAP-OUT-020 when a credit could not be placed)."""
     import map_brand
@@ -1044,7 +1099,10 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         credits = forms[0] if forms else ""
         title = title if title is not None else str(ctx.get("title") or ctx["cfg"].get("title") or "") or None
         done, skipped, recomposited, times = 0, 0, 0, []
-        frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) else {}
+        marks = round(MARK_SCALE * min(wh) / 720.0, 3)
+        frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) and man.get("marks") == marks else {}
+        if hasattr(cap, "enlarge"):
+            cap.enlarge(marks)
         upto = min(n, WARMUP) if warmup_only else n
         # 3.7.0 (B12): a frame is stored twice: as the page drew it (raw_*.png, keyed by its camera) and with the HUD on it
         # (frame_*.png, keyed by the camera and everything the HUD draws: title, credits, date, logo, timeline, size). A resume after a credit
@@ -1054,6 +1112,11 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             notes.append(band_note)
             if quality == "draft" or "\n" in band_credits:
                 findings.append({"id": "MAP-OUT-020", "severity": "WARN" if quality == "draft" else "INFO", "message": band_note})
+        if owed is not None and not warmup_only and (due := owed(credits)):
+            # the video was refused for a missing credit after 25 minutes of drawing it
+            findings += due
+            return {"ok": False, "frames": n, "done": 0, "skipped": 0, "files": [], "notes": notes, "findings": findings, "credits": credits, "size": list(wh), "fps": fps,
+                    "_said": [title] if (title and hud_on) else []}
         keys: dict = {}                                 # a layer set -> (the key's rows, the hash of what the HUD draws with them)
 
         def key_of(shown):
@@ -1071,6 +1134,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             every = {json.dumps(r_): r_ for r_ in (key_of(c_.get("layers"))[0] for c_ in cams)}
             return video_key.room(tuple(wh), list(every.values()), tokens, face=str(face_ttf(_HUD_STYLE, "body", 500)),
                                   face_bold=str(face_ttf(_HUD_STYLE, "title", 700)), bottom_px=band_px)
+        if hud_on and hasattr(cap, "keep_clear"):
+            cap.keep_clear(hud_boxes(wh, title=title, mode=mode, credits=band_credits, tokens=tokens, date_text=date_text, key=key_room, relief=relief_line(ctx["cfg"])))
         for i in range(upto):
             cam_h = camera_hash(cams[i])
             key_rows, hud_key = key_of(cams[i].get("layers"))
@@ -1127,8 +1192,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             frames_rec[str(i)] = {"cam": cam_h, "hud": hud_key}
             times.append(time.monotonic() - t0)
             if done % 10 == 0:
-                man_p.write_text(json.dumps({"size": list(wh), "fps": fps, "mode": mode, "frames": frames_rec}, indent=1), encoding="utf-8")
-        man_p.write_text(json.dumps({"size": list(wh), "fps": fps, "mode": mode, "frames": frames_rec}, indent=1), encoding="utf-8")
+                man_p.write_text(json.dumps({"size": list(wh), "marks": marks, "fps": fps, "mode": mode, "frames": frames_rec}, indent=1), encoding="utf-8")
+        man_p.write_text(json.dumps({"size": list(wh), "marks": marks, "fps": fps, "mode": mode, "frames": frames_rec}, indent=1), encoding="utf-8")
         spf = round(sum(times) / len(times), 2) if times else None
         if recomposited:
             notes.append(f"{recomposited} frame(s) kept as drawn and composited again: their HUD or credits changed since they were made")

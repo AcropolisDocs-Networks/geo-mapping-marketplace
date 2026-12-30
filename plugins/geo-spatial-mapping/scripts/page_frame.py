@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import math
 import geom as gk
+import limits
 
 PAGE_ASPECT = 16.0 / 9.0         # the browser window a page is planned for (width / height)
 PHONE_ASPECT = 0.52             # 5.25.15: a phone held upright, the map under its key and over its sheet
@@ -81,3 +82,57 @@ def widen_window(win, crs: str, aspect: float | None = None) -> tuple:
         return (min(float(win[0]), x0), min(float(win[1]), y0), max(float(win[2]), x1), max(float(win[3]), y1))
     except Exception:  # noqa: BLE001 - the print window is a safe fallback
         return tuple(win)
+
+
+PHONE_NEARER, PHONE_HOLDS, PHONE_CLASS = limits.get("phone_opens_nearer_max"), limits.get("phone_opens_holds_min"), limits.get("phone_opens_class_min")
+
+
+def phone_box(plan, bbox) -> list | None:
+    """Where a phone opens a wide map: the part of `bbox`, up to PHONE_NEARER times narrower, that holds nearly all of the data and all that the map
+    lights, and most of every class. None when no narrower part does. A country far wider than high was a strip of a few pixels across an upright
+    screen; the part that left out half of its slowest class left out what the map is about."""
+    import geom as gk
+    import numpy as np
+    import shapely
+    xs, ws, classes = [], [], []
+    w, s, e, n = (float(v) for v in bbox)
+    for l in plan.layers:
+        if l.gdf is None or not len(l.gdf) or l.role in ("context", "labels", "contour") or getattr(l, "outline", False):
+            continue
+        g, of_ = shapely.get_parts(np.asarray(l.gdf.geometry.values, dtype=object), return_index=True)         # a class of areas may be one feature
+        size = shapely.area(g) if l.kind == "polygon" else shapely.length(g) if l.kind == "line" else np.ones(len(g))
+        at = shapely.centroid(g)
+        x, y = gk.transformer(plan.crs, "EPSG:4326").transform(shapely.get_x(at), shapely.get_y(at))
+        x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+        ok = np.isfinite(x) & np.isfinite(y) & (x >= w) & (x <= e) & (y >= s) & (y <= n) & (size > 0)
+        lit = getattr(l, "highlight", None)
+        lit = None if lit is None else np.asarray(lit, dtype=bool)[of_]
+        if ok.any():
+            xs.append(x[ok])
+            ws.append(size[ok] / size[ok].sum())
+            ci = getattr(getattr(l, "cls", None), "assigned", None)
+            if ci is not None and len(ci) == len(l.gdf) and not ((l.spec or {}).get("zoom_range") or {}).get("min"):
+                for c in (c for c in np.unique(np.asarray(ci)) if c >= 0):
+                    q = np.flatnonzero(ok & (np.asarray(ci)[of_] == c))
+                    q = q[np.argsort(x[q])]
+                    classes.append((x[q], np.concatenate([[0.0], np.cumsum(size[q])])))               # by ground covered: a class of areas has many specks
+            if lit is not None and lit[ok].any():
+                xs.append(x[ok & lit])
+                ws.append(np.full(len(xs[-1]), 10.0))
+    if not xs or e <= w:
+        return None
+    x, k = np.concatenate(xs), np.concatenate(ws)
+    turn = np.argsort(x)
+    x, held = x[turn], np.concatenate([[0.0], np.cumsum(k[turn])])
+    for near in np.arange(PHONE_NEARER, 1.15, -0.1):
+        wide = (e - w) / near
+        a = np.linspace(w, e - wide, 60)
+        share = (held[np.searchsorted(x, a + wide, side="right")] - held[np.searchsorted(x, a, side="left")]) / held[-1]
+        for c, sizes in (c for c in classes if len(c[0])):
+            part = (sizes[np.searchsorted(c, a + wide, side="right")] - sizes[np.searchsorted(c, a, side="left")]) / sizes[-1]
+            share = np.where(part >= PHONE_CLASS, share, 0.0)
+        if share.max() >= PHONE_HOLDS:
+            best = a[share >= share.max() - 1e-9]
+            a0 = float(best[len(best) // 2])
+            return [round(a0, 4), round(s, 4), round(a0 + wide, 4), round(n, 4)]
+    return None
