@@ -1717,8 +1717,11 @@ def parent_attributions(parents: list, ents) -> str | None:
         a = str(pv_.get("attribution") or "").strip()
         if str(pv_.get("license") or "").strip().lower() in licences.NO_CREDIT_NEEDED:
             a = " ".join(terms_register.api_notices(a))    # a public-domain input asks no credit, but an API's own notice stays with what is made from it
-        if a and a.rstrip(".") not in out:
-            out.append(a.rstrip("."))
+        # 5.32.3 (62-14): a parent's credit can already join several ("Cell data ...; Population: WorldPop ..."); each credit is kept
+        # once, so a layer made from two parents with one ancestor no longer gave OpenCelliD's line twice
+        for part in (x.strip().rstrip(".") for x in a.split("; ")):
+            if part and part not in out:
+                out.append(part)
     for eid in ents or []:
         e = _entry(eid) or {}
         lic_ = e.get("license") or {}
@@ -1917,6 +1920,24 @@ def _named_inputs(job: dict, a) -> None:
     a.src_many = [one(x) for x in a.src_many or []] or a.src_many
     a.src = (a.src_many or [None])[0]
     a.other = one(a.other)
+
+
+def _raster_inputs(params: dict) -> list:
+    """5.32.3 (62-13): a raster an op reads its values from is an input too: raster_zonal's WorldPop people per best-server area
+    was credited to OpenCelliD alone, and the CC BY credit for WorldPop never reached the map."""
+    return [str(params[k]) for k in ("raster", "mask_raster") if isinstance(params.get(k), str) and Path(str(params[k])).expanduser().is_file()]
+
+
+def _once(steps: list) -> list:
+    """5.32.3 (62-12): two parents with one ancestor (sites joined to the areas made from them) listed its steps twice."""
+    return [o for i, o in enumerate(steps) if o not in steps[:i]]
+
+
+def _row_counts(rep: dict, pr: dict) -> dict:
+    """5.32.3 (62-12): the counts are in the op's provenance (rows_in, rows_out); the report's features_in was never set, so every
+    recorded step said null."""
+    return {"rows_in": rep["features_in"] if rep.get("features_in") is not None else pr.get("rows_in"),
+            "rows_out": rep["features_out"] if rep.get("features_out") is not None else pr.get("rows_out", rep.get("features"))}
 
 
 def cmd_data(a) -> int:
@@ -2132,7 +2153,7 @@ def cmd_data(a) -> int:
         # (lineage.py) and the library entries they were read from; "Derived (count_in) from bg_boulder.gpkg", "as its sources" before
         # 5.24.3 (run day 12, i034.6): a terrain op's DEM is an input too; "Derived (viewshed) from OpenStreetMap" left out the elevation
         # model the visible ground was worked out on (OpenTopography's Copernicus DEM); the DEM's own record joins the parents
-        dem_in = [str(params.get("dem"))] if params.get("dem") and str(params.get("dem")) != "auto" and Path(str(params.get("dem"))).expanduser().is_file() else []
+        dem_in = ([str(params.get("dem"))] if params.get("dem") and str(params.get("dem")) != "auto" and Path(str(params.get("dem"))).expanduser().is_file() else []) + _raster_inputs(params)
         # 5.25.7 (run 16, item 48.9): append's files are inputs too
         app_in = [str(params["within"])] if a.do in ("population_covered", "coverage_share") and Path(str(params.get("within") or "-")).expanduser().is_file() else []
         if a.do == "append":
@@ -2163,11 +2184,11 @@ def cmd_data(a) -> int:
         p = Path(a.out)
         # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
-        ops_rec = [o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])]
+        ops_rec = _once([o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])])
         pr = rep.get("provenance") or {}
         # 5.24.0 (spec one-contract W7; audit R-10): the op, its parameters and its inputs stayed in job.json and only a method note reached
         # the layer, so the methods note never said the 200 m of a buffer; the whole step is the layer's record now
-        ops_rec.append({"op": a.do, "params": dict(params), "rows_in": rep.get("features_in"), "rows_out": rep.get("features_out"),
+        ops_rec.append({"op": a.do, "params": dict(params), **_row_counts(rep, pr),
                         "inputs": [Path(x).name for x in (a.src, a.other, *app_in) if x],
                         **({"note": str((rep.get("notes") or [""])[0])[:300]} if rep.get("notes") else {}),
                         **({"method_note": pr["method_note"]} if pr.get("method_note") else {})})
@@ -2216,6 +2237,8 @@ def cmd_data(a) -> int:
         # 5.24.1 (run day 11, item 31): what the step writes is cleared first, so a GeoPackage left half-written by a failed run (SQLite on a
         # mounted folder: 'no such table: gpkg_contents') never stops the next run; a failed run's outputs are cleared again
         stale = [p for p in outs + sidecars if p.is_file() and str(p.resolve()) not in {str(i.resolve()) for i in ins}]
+        for p in outs + sidecars:
+            p.parent.mkdir(parents=True, exist_ok=True)      # a script that writes into a folder nobody made: "unable to open database file"
         for p in stale:
             for q in (p, p.with_name(p.name + "-journal"), p.with_name(p.name + "-wal"), p.with_name(p.name + "-shm")):
                 try:
@@ -2737,6 +2760,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     compose_ask.named_areas(job, layers, spec_dir)
     text_categories(job, layers, spec_dir)
     compose_ask.named_number(job, layers, spec_dir)
+    compose_ask.part_said(job, layers)
+    compose_ask.no_value_said(job, layers)
     compose_ask.asked_category(job, layers, spec_dir)
     compose_ask.state_only(job, layers)
     compose_ask.one_level(job, layers)
@@ -2770,10 +2795,12 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
         log(job, "compose", ("points beside" if notes_only else "the message is about height:" if len(layers) > 1 else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
     compose_ask.needs_without_a_layer(job, spec)
+    compose_ask.names_of_few(job, spec, spec_dir)
     slider_field(job, spec, spec_dir)
     widths_asked(job, spec, spec_dir)
     detail_inset(job, spec)
     meridian_asked(job, spec)
+    compose_ask.print_settings(job, spec)
     finer_on_zoom(job, spec, spec_dir)
     # 5.24.2 (run 11, item 33.4): a swipe asked in the brief ("under a swipe") was recorded and compose wrote no webmap.compare, so the page
     # drew both layers stacked; with two data layers the first listed goes on the left and the second on the right
@@ -2902,7 +2929,7 @@ def widths_asked(job: dict, spec: dict, spec_dir: Path) -> None:
     if len(found) == 1 and len(found[0][1]) == 1:
         ly, (col,) = found[0]
         ly.update(value_field=col, symbol={**(ly.get("symbol") or {}), "graduated": True}, why=f"compose: the brief asks for {wish}; the width follows {col}")
-        ly.setdefault("legend", {}).setdefault("title", col.replace("_", " ").capitalize())
+        ly.setdefault("legend", {}).setdefault("title", compose_ask.column_title(col))
         log(job, "compose", f"layer {ly['id']}: \"{wish}\": the lines' width follows its column {col} (symbol.graduated)")
         return
     log(job, "compose", f"\"{wish}\" is not done yet: name the column the width follows: gmap.py set value_field=COLUMN symbol.graduated=true --layer {lines_[0]['id']}"
@@ -3209,7 +3236,7 @@ def text_categories(job: dict, layers: list[dict], spec_dir: Path) -> None:
         order = list(g[col].dropna().astype(str).str.strip().value_counts().index)
         ly.update(role="polygons", value_field=col, classification={"method": "categorical", "order": order},
                   why=f"compose: the one text column ({col}) of the file holds {k} classes, drawn as categories")
-        ly.setdefault("legend", {}).setdefault("title", col.replace("_", " ").capitalize())
+        ly.setdefault("legend", {}).setdefault("title", compose_ask.column_title(col))
         log(job, "compose", f"layer {ly['id']}: drawn by its {k} classes of {col} (categorical)")
 
 
@@ -3225,7 +3252,7 @@ def no_value_choropleth(job: dict, layers: list[dict]) -> None:
         sid = compose_rules.entry_of(ly)
         boundary = ".boundary." in sid or sid.startswith("ref.boundary") or str(ly.get("id", "")).startswith("boundar")
         ly["role"] = "context" if boundary else "polygons"
-        log(job, "compose", f"layer {ly['id']}: no value to classify, drawn as {ly['role']} (not a choropleth)")
+        ly["_no_value"] = True
 
 
 def boundaries_under_data(job: dict, layers: list[dict]) -> None:

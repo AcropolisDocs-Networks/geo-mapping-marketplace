@@ -93,6 +93,11 @@ def _makers(r, head: str, brief: bool = False) -> list[str]:
     return out
 
 
+def _derived(r) -> bool:
+    """A row made from several library entries (a layer derived from two parents): its own name joins theirs, and its wording names each."""
+    return len({u["entry"] for u in r.uses if u.get("entry")}) > 1
+
+
 def one(r, short: bool = False, bare: bool = False) -> str:
     """A holder on the one-line credit: "U.S. Census Bureau (American Community Survey, TIGER/Line)"."""
     head = head_of(r, short=short or bare)
@@ -101,6 +106,8 @@ def one(r, short: bool = False, bare: bool = False) -> str:
     inner: list[str] = []
     for u in r.uses:
         x = u.get("product")
+        if x and r.wordings and _derived(r) and x.strip() == str(r.name).strip():
+            continue                                       # 5.32.3 (62-23): a derived layer's parents, as one long name, beside the wording that credits them
         if x and not _said(x, head) and not any(_said(x, y) for y in inner):
             inner = [y for y in inner if not _said(y, x)] + [x]
     inner += _makers(r, head, brief=True)
@@ -116,8 +123,11 @@ def full(r, uses: list | None = None, sheet: bool = False) -> str:
     import provenance as pv
     if uses is not None:
         made, said = [u["via"] for u in uses if u.get("via")], [u["wording"] for u in uses if u.get("wording")]
-        r = replace(r, uses=list(uses), vias=[v for v in r.vias if any(_said(m, v) for m in made)],
-                    wordings=[w for w in r.wordings if any(_said(s, w) for s in said)])
+        # 5.32.3 (62-23): the wording of a derived layer is its parents' credits and no use carries it; filtered out, the page's
+        # "Data:" line wrote the derived source's own long name after it ("(Unwired Labs (OpenCelliD project), ... Constrained)")
+        keep = [w for w in r.wordings if any(_said(s, w) for s in said)] or (
+            list(r.wordings) if not said and not any(u.get("wording") for u in r.uses) else [])
+        r = replace(r, uses=list(uses), vias=[v for v in r.vias if any(_said(m, v) for m in made)], wordings=keep)
     told, ids = [], {}
     for u in r.uses:
         if u.get("shared") and r.wordings:                 # words that name another credited holder too: each stands by its own wording
@@ -125,6 +135,8 @@ def full(r, uses: list | None = None, sheet: bool = False) -> str:
         # what a library entry calls its product is a catalogue's words ("10 m, the whole world"): beside a wording it stands by its short name
         own = sheet and str(u.get("layer") or "").startswith(OWN_GROUND)
         s = (u.get("product") if u.get("entry") and (own or r.wordings or not u.get("source")) else u.get("source")) or ""
+        if s and r.wordings and _derived(r) and s.strip() == str(r.name).strip() and not u.get("vintage"):
+            continue                                       # 5.32.3 (62-23): the holder's own name (a derived layer's parents) beside the wording that credits them
         t = pv.source_item(s, P.after_name(u.get("vintage"), r.pub)) if s else ""        # "Natural Earth 5.1.2" beside its holder's name is "5.1.2"
         if t and t not in told:
             told.append(t)
@@ -167,6 +179,20 @@ def corner(r) -> str:
     h = head_of(r)
     if len(h) <= ledger_.CORNER_MAX:
         return h
+    if len("; ".join(r.wordings).split("; ")) > 1 and _derived(r):
+        # 5.32.3 (62-23): a derived layer (its uses come from several library entries) has a wording that names each parent ("Cell data © OpenCelliD contributors, CC BY-SA 4.0 (...);
+        # Population: WorldPop (...), ..., CC BY 4.0"); the corner gave the derived source's own long name instead. Each part without its
+        # licence and its bracketed words, which stay behind the button
+        parts = [re.sub(r"\s*\([^()]*(?:\([^()]*\)[^()]*)*\)", "", x).strip(" ,.") for x in "; ".join(r.wordings).split("; ")]
+        lic_re = re.compile(r"^(?:CC[ -]BY|ODbL|OGL|CC0|Public domain)", re.I)
+
+        def _short(x):                                     # its first words and its licence: "Population: WorldPop, CC BY 4.0"
+            bits = [b.strip() for b in x.split(",")]
+            return ", ".join([bits[0], *[b for b in bits[1:] if lic_re.match(b)]])
+        for form in (parts, [_short(x) for x in parts]):
+            c = "; ".join(dict.fromkeys(x for x in form if x))
+            if c and len(c) <= ledger_.CORNER_MAX:
+                return c
     lic = r.licence or next((x for x in map(ledger_.licence_words, r.wordings) if x), None)
     return f"{r.name}, {lic}" if lic else r.name
 

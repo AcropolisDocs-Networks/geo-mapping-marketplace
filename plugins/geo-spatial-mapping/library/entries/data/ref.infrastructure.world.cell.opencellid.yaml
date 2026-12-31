@@ -1,6 +1,6 @@
 id: ref.infrastructure.world.cell.opencellid
 type: infrastructure
-rev: 5
+rev: 6
 status: active
 title: OpenCelliD cell tower database (crowd-sourced)
 summary: Crowd-sourced cell identities (MCC, MNC, LAC/TAC, cell id) with estimated positions and ranges, worldwide, downloaded with a free API key under
@@ -39,6 +39,7 @@ tags:
 use_when:
 - A rough picture of where an operator's cells are observed (by MCC-MNC) in a market where no licensed site list is available.
 - An internal density comparison between operators from the same crowd-sourced base, with the share-alike terms noted.
+holds_only: "Cells heard by volunteers' phones: not an operator's list, and thin where few took part."
 avoid_when:
 - 'The map goes to a client or external audience as a site inventory: positions are estimates from handset observations, and the CC BY-SA licence makes
   the derived map share-alike (MAP-LIC-004).'
@@ -137,3 +138,6 @@ maintenance:
   - rev: 5
     date: '2026-12-21'
     note: 'The downloads page now takes the token in a form (POST; opencellid.org/downloads.php and docs.opencellid.org read 2026-12-21) and the file addresses answer with that page. The opencellid adapter (coverage_fetch) refuses a page saved as data and reads the region from the cell API instead (getInAreaSize, then getInArea 50 cells a request; 1,000 credits a day). ref_fetch sends this entry to coverage_fetch (5.25.14, run 21 item 62).'
+  - rev: 6
+    date: '2026-12-31'
+    note: holds_only added, the line a map's key carries.

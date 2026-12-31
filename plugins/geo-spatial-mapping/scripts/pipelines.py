@@ -1330,7 +1330,8 @@ def _telecom_stages(kind: str, what: str):
 
 
 _TELECOM_OPTS = {"out": "folder (default ./maps)", "title": "text", "subtitle": "text", "message": "one sentence the map must make", "formats": "list (pdf,png,svg)", "audience": "external|internal",
-                 "confidential": "bool (default true for client tables)", "privacy_m": "meters of coordinate reduction", "privacy_method": "precision|jitter", "data_package": "bool",
+                 "confidential": "bool (default true for client tables)", "privacy_m": "meters of coordinate reduction", "privacy_method": "precision|jitter",
+                 "streets": "a file of streets drawn quietly under the sites", "streets_source": "its source, for the credit", "streets_license": "its licence", "data_package": "bool",
                  "include_confidential": "bool", "allow_restricted_data": "bool", "overwrite": "bool", "brand": "slug", "template": "name", "sheet": "workbook sheet",
                  "data_formats": "list (pmtiles,mbtiles,kmz,gpkg,qgz): styled data outputs, with data_package"}
 

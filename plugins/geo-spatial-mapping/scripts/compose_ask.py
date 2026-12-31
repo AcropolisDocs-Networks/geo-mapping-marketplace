@@ -9,6 +9,8 @@ Kept apart from gmap.py, as compose_rules is. Each rule reads the job record (jo
 - `one_level`: a source of every level of areas is drawn at one level.
 - `kinds_apart`: a file of streets, tracks and buildings is one layer a kind.
 - `crowded_points`: more points than a sheet can show become circles sized by their count.
+- `print_settings`: the resolution, bleed, crop marks and PDF/A the ask names.
+- `part_said`: a source that holds only a part of what its layer is called says so in the key.
 - `only_layer_leads`: the map's one layer is its subject.
 """
 from __future__ import annotations
@@ -47,12 +49,31 @@ def _numbers(g) -> list[str]:
     return [c for c in g.columns if c != g.geometry.name and g[c].dtype.kind in "iuf" and g[c].nunique() >= 3 and not NOT_A_MEASURE.search(str(c))]
 
 
-def _drawn_by(job: dict, ly: dict, col: str, why: str) -> None:
-    words = str(col).replace("-", "_").split("_")
+PER_CENT = frozenset("share pct percent percentage".split())
+
+
+def column_title(col) -> str:
+    """A column's name as the key's title: its words, the unit its name ends in, and a number apart from the unit written against it ("share_1km" was
+    'Share 1km' over the classes)."""
+    words = [w for w in str(col).replace("-", "_").split("_") if w]
     unit = UNIT_ENDS.get(words[-1].lower()) if len(words) > 1 else None
-    title = " ".join(words[:-1] if unit else words).strip()
+    if unit is None and PER_CENT & {w.lower() for w in words}:
+        unit = "%"
+    kept = words[:-1] if unit and words[-1].lower() in UNIT_ENDS else words
+    title = " ".join(re.sub(r"^(\d+)(km|m|mi|ft|min|h|kw|mw|gb|mb)$", r"\1 \2", w, flags=re.IGNORECASE) for w in kept)
+    return title[:1].upper() + title[1:] + (f" ({unit})" if unit else "")
+
+
+def no_value_said(job: dict, layers: list[dict]) -> None:
+    """The areas that were left with nothing to colour them by, said once compose has looked for a number itself."""
+    for ly in layers:
+        if ly.pop("_no_value", None) and not ly.get("value_field"):
+            road().log(job, "compose", f"layer {ly['id']}: no value to classify, drawn as {ly['role']} (not a choropleth)")
+
+
+def _drawn_by(job: dict, ly: dict, col: str, why: str) -> None:
     ly.update(role="choropleth", value_field=col, classification={"method": "auto"}, why=f"compose: {why}")
-    ly.setdefault("legend", {}).setdefault("title", title[:1].upper() + title[1:] + (f" ({unit})" if unit else ""))
+    ly.setdefault("legend", {}).setdefault("title", column_title(col))
     road().log(job, "compose", f"layer {ly['id']}: drawn by {col}, {why}")
 
 
@@ -358,6 +379,38 @@ def named_areas(job: dict, layers: list[dict], spec_dir: Path) -> None:
         road().log(job, "compose", f"layer {ly['id']}: one colour an area, by {col} ({len(order)} areas)")
 
 
+FEW_NAMED = int(limits.get("names_of_few_max"))
+NAMED_BY = ("name", "name_en", "namelsad", "name_long", "nombre", "nom", "nome", "nomgeo", "naam", "navn", "label")
+
+
+# the ops after which a layer's rows are still the places of its file, with their names; an arrow of a vector field or a band of time has none
+KEEP_NAMES = frozenset({"clip", "repair", "make_valid", "simplify", "area", "length", "count_in", "sum_in", "nearest", "population_covered", "coverage_share", "class_share",
+                        "raster_zonal", "spatial_join", "centroid", "representative_point", "reconcile", "fill_holes", "cartogram", "massing"})
+
+
+def names_of_few(job: dict, spec: dict, spec_dir: Path) -> None:
+    """The few places or areas a map is about carry their names. Thirty-seven ports stood without one among inland towns the gazetteer named, and the boroughs
+    a page was about were left to whichever towns inside them the gazetteer held."""
+    if "labels" in spec:
+        return                                            # the person's own, an empty list too
+    import geo_io
+    mine = [ly for ly in spec.get("layers") or [] if ly.get("role") in ("points", "proportional", "choropleth", "polygons") and (ly.get("source") or {}).get("path")
+            and str(ly.get("emphasis") or "primary") == "primary" and (ly.get("legend") or {}).get("direct") is not True]
+    valued = [ly for ly in mine if ly.get("value_field") or ly.get("classification")]
+    ly = (valued or mine)[0] if len(valued) == 1 or not valued and len(mine) == 1 else None
+    if ly is None or not {str((o or {}).get("op")) for o in ly.get("ops") or []} <= KEEP_NAMES:
+        return
+    try:
+        g = geo_io.read(Path(_full(ly, spec_dir)), layer=ly["source"].get("layer")).gdf
+    except Exception:  # noqa: BLE001 - a file compose cannot read here is left as it is
+        return
+    col = next((c for want in NAMED_BY for c in g.columns if str(c).lower() == want), None)
+    if col is None or not 2 <= len(g) <= FEW_NAMED or g[col].isna().any() or g[col].nunique() < len(g) or not g[col].astype(str).str.contains(r"[^\W\d]{2}").all():
+        return
+    spec["labels"] = [{"layer": ly["id"], "field": col}]
+    road().log(job, "compose", f"layer {ly['id']}: its {len(g)} {'areas' if ly['role'] in ('choropleth', 'polygons') else 'places'} are named on the map by {col} (labels; `gmap.py set labels=[]` takes them off)")
+
+
 def needs_without_a_layer(job: dict, spec: dict) -> None:
     """A source chosen for a need and not on the map is said, with the line that draws it: a counties need was dropped without a word."""
     told = " ".join(str(x.get("what") or x.get("text") or x) for x in job.get("log") or [])[-20000:]
@@ -412,6 +465,13 @@ def counted_points(job: dict, layers: list[dict], spec_dir: Path) -> None:
     src = ly.get("source") or {}
     if src.get("type") != "file" or not src.get("path"):
         return
+    try:                                                   # 5.32.3 (62-17): the MapSpec already sizes it (set by hand, kept by compose): nothing to say
+        import gmap_common as _gc
+        was = next((x for x in (_gc.load_mapspec(Path(job.get("spec") or spec_dir / "map.yaml")).get("layers") or []) if isinstance(x, dict) and x.get("id") == ly.get("id")), {})
+        if was.get("value_field") or was.get("role") not in (None, "points"):
+            return
+    except Exception:  # noqa: BLE001 - no MapSpec yet
+        pass
     p = Path(src["path"])
     try:
         import geo_io
@@ -506,3 +566,27 @@ def labels_hint(layer: str, val) -> str:
     """How a layer is labelled, for a person who typed a label key on the layer: a command that runs as it is printed."""
     col = str((val.get("field") or val.get("text") or "NAME") if isinstance(val, dict) else val).strip()
     return f"; a layer's names are the labels block: gmap.py set 'labels=[{{\"layer\": \"{layer}\", \"field\": \"{col}\"}}]'"
+
+
+def print_settings(job: dict, spec: dict) -> None:
+    """The print settings the ask names (compose_rules.print_wish) that nobody has set are set under export."""
+    have = spec.get("export") or {}
+    new = {k: v for k, v in compose_rules.print_wish(compose_rules.brief_words(job)).items() if have.get(k) is None}
+    if new:
+        spec["export"] = {**have, **new}
+        road().log(job, "compose", "print settings the ask names: " + ", ".join(f"export.{k}={v}" for k, v in new.items()))
+
+
+def part_said(job: dict, layers: list) -> None:
+    """The library entry's `holds_only` line under the layer's part of the key: a list of the sites licensed one by one was read as all the
+    sites there are. A note, or a key, that the person wrote stays."""
+    said: set = set()
+    for ly in layers:
+        prov = ly.get("provenance") or {}
+        lg = ly.get("legend")
+        for eid in [prov.get("library_entry"), *(prov.get("derived_from") or [])]:
+            line = (road()._entry(str(eid)) or {}).get("holds_only") if eid else None
+            if line and line not in said and lg is not False and not (isinstance(lg, dict) and lg.get("note")):
+                ly["legend"] = {**(lg if isinstance(lg, dict) else {}), "note": line}
+                said.add(line)
+                road().log(job, "compose", f"layer {ly['id']}: the key says what its source leaves out (legend.note)")

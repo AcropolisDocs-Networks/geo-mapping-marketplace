@@ -646,11 +646,11 @@ def hud(img, *, title: str | None, lines: list[str], credits: str, tokens: dict,
     return Image.alpha_composite(im, over).convert("RGB"), placed
 
 
-def hud_boxes(wh, *, title, mode: str, credits: str, tokens: dict, date_text, key, relief) -> list[list[float]]:
+def hud_boxes(wh, *, title, mode: str, credits: str, tokens: dict, date_text, key, relief, told: str | None = None) -> list[list[float]]:
     """Where the HUD stands on every frame: the title with its lines, the credit band and the key."""
     from PIL import Image, ImageChops
     blank = Image.new("RGB", tuple(wh), (128, 128, 128))
-    lines = [x for x in ("00.0 km" if mode == "path" else None, relief) if x]
+    lines = [x for x in (told, "00.0 km" if mode == "path" else None, relief) if x]
     info: dict = {}
     seen = ImageChops.difference(hud(blank.copy(), title=title, lines=lines, credits="", tokens=tokens, info=info)[0], blank).getbbox()
     out = [[float(v) for v in seen]] if seen else []
@@ -659,7 +659,15 @@ def hud_boxes(wh, *, title, mode: str, credits: str, tokens: dict, date_text, ke
         out.append([0.0, float(wh[1] - info["band_px"]), float(wh[0]), float(wh[1])])
     if room := key(info.get("band_px") or 0):
         out.append([float(v) for v in room])
+    if mode == "orbit":
+        out.append(arrow_box(wh))
     return out
+
+
+def arrow_box(wh) -> list[float]:
+    """The room of the north arrow, top right (north_arrow): its disk and the N that goes round it."""
+    k = wh[1] / 720.0
+    return [wh[0] - 76 * k, 14 * k, float(wh[0]), 90 * k]
 
 
 def relief_line(cfg: dict) -> str | None:
@@ -779,6 +787,8 @@ class Capture:
 
     def context(self) -> dict:
         ctx = self.page.evaluate("() => ({cfg: window.__gmCtx.cfg, data: window.__gmCtx.data, credits: window.__gmCtx.credits(), title: document.title, "
+                                 "subtitle: (document.getElementById('gm-subtitle') || {}).textContent || '', "
+                                 "water: ((window.__gmMap && window.__gmMap.getStyle() || {}).layers || []).some((l) => /water|lake/.test(l.id)), "
                                  "can_time: typeof window.__gmCtx.setTime === 'function', can_layers: typeof window.__gmCtx.setLayers === 'function'})")
         try:                                     # 1.16.0: the brand logo the page shows, drawn by the browser into a PNG for the HUD
             ctx["logo_png"] = self.page.evaluate(LOGO_JS)
@@ -1098,6 +1108,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         forms = credit_forms(ctx.get("credits"), visibility.seen_in(page_layers, sets) if page_layers else None)
         credits = forms[0] if forms else ""
         title = title if title is not None else str(ctx.get("title") or ctx["cfg"].get("title") or "") or None
+        told = video_text.told_line(ctx.get("subtitle"), mode, hud_on, tl)
         done, skipped, recomposited, times = 0, 0, 0, []
         marks = round(MARK_SCALE * min(wh) / 720.0, 3)
         frames_rec = dict(man.get("frames") or {}) if man.get("size") == list(wh) and man.get("marks") == marks else {}
@@ -1123,7 +1134,8 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             sid = json.dumps(shown)
             if sid not in keys:
                 rows_ = video_key.rows_of(visibility.key(ctx["cfg"].get("legend"), visibility.unseen(page_layers, shown))) if (hud_on and legend) else []
-                keys[sid] = rows_, hud_hash(title=title, credits=band_credits + ("|key:" + json.dumps(rows_) if rows_ else ""), date_text=date_text,
+                rows_ = video_key.with_water(rows_, tokens, bool(ctx.get("water")))
+                keys[sid] = rows_, hud_hash(title="\n".join(x for x in (title, told) if x) or None, credits=band_credits + ("|key:" + json.dumps(rows_) if rows_ else ""), date_text=date_text,
                                             hud_on=hud_on, logo=logo, tl=tl, wh=wh, tokens=tokens)
             return keys[sid]
         from PIL import Image
@@ -1135,7 +1147,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
             return video_key.room(tuple(wh), list(every.values()), tokens, face=str(face_ttf(_HUD_STYLE, "body", 500)),
                                   face_bold=str(face_ttf(_HUD_STYLE, "title", 700)), bottom_px=band_px)
         if hud_on and hasattr(cap, "keep_clear"):
-            cap.keep_clear(hud_boxes(wh, title=title, mode=mode, credits=band_credits, tokens=tokens, date_text=date_text, key=key_room, relief=relief_line(ctx["cfg"])))
+            cap.keep_clear(hud_boxes(wh, title=title, mode=mode, credits=band_credits, tokens=tokens, date_text=date_text, key=key_room, relief=relief_line(ctx["cfg"]), told=told))
         for i in range(upto):
             cam_h = camera_hash(cams[i])
             key_rows, hud_key = key_of(cams[i].get("layers"))
@@ -1157,7 +1169,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
                     im = im.resize(wh)
                 im.save(rp)
                 done += 1
-            lines = []
+            lines = [told] if told else []
             if mode == "path":
                 lines.append(f"{cams[i]['distance_m'] / 1000:.1f} km")
             if mode == "slider":
@@ -1200,7 +1212,7 @@ def _run(page_html, out_dir, *, mode: str = "orbit", layer: str | None = None, d
         rep = {"ok": True, "frames": n, "done": done, "skipped": skipped, "recomposited": recomposited, "sec_per_frame": spf, "gl": getattr(cap, "gl", gl), "renderer": renderer, "notes": notes, "size": list(wh), "fps": fps,
                "frames_dir": str(fdir), "files": [], "findings": findings, "credits": credits, "estimate": plan(n, spf),
                # 5.24.0 (audit L-14): the words this video adds to the page's (its title, story lines and counters), for the text and voice rules
-               "_said": ([title] if (title and hud_on) else []) + [str(r_.get("line") or "") for r_ in tl.get("story") or []]
+               "_said": ([title] if (title and hud_on) else []) + ([told] if told else []) + [str(r_.get("line") or "") for r_ in tl.get("story") or []]
                         + [str(c_.get("text") or "") for c_ in tl.get("counters") or []]}
         if warmup_only:
             return rep

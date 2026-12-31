@@ -71,6 +71,7 @@ OSM_FALLBACK_MIN_DEN = 500_000                            # 5.22.0: the OSM simp
 CALL_BUDGET_S = 140.0                                     # 5.22.0: a prepare call stops in time for a shell with a 170-180 s limit, and continues next call
 MIN_WATER_MM2 = 0.8                                       # a pond smaller than this on the page is left out
 NAMED_WATER_MM = limits.get("named_water_side_min")       # ...and one as large as a square of this side carries its name
+NO_GROUND_WATER = ("swimming_pool", "wastewater")          # a club's pools and a plant's basins: pale shapes on a map of a few streets that nobody could name
 STANDING_WATER = ("lake", "lagoon", "reservoir", "bay")   # a river's banks are named along the river, not here
 
 
@@ -328,6 +329,7 @@ def load_overture(window_ll, plan_crs, map_width_mm: float, visible_width_m: flo
         w = gk.project(w[~w.geometry.is_empty], plan_crs)
         mm_per_m = map_width_mm / max(visible_width_m, 1e-9)
         w = w[w.geometry.area * mm_per_m ** 2 >= MIN_WATER_MM2]
+        w = w[~w["class"].isin(NO_GROUND_WATER)] if "class" in w.columns else w
         if "name" in w.columns:                          # a tile read before names were kept has none
             named = w[w["name"].notna() & w["class"].isin(STANDING_WATER)][["name", "geometry"]].dissolve(by="name", as_index=False)
             out["named"] = named[named.geometry.area * mm_per_m ** 2 >= NAMED_WATER_MM ** 2]
@@ -353,7 +355,7 @@ def load_osm(window_ll) -> dict:
     g = gpd.read_parquet(st["path"], bbox=None)
     g = g.cx[min(xs):max(xs), min(ys):max(ys)] if g.crs is not None and not g.crs.is_geographic else g.cx[window_ll[0]:window_ll[2], window_ll[1]:window_ll[3]]
     g = gk.lonlat(g)
-    out["land_ll"] = shapely.make_valid(shapely.union_all(shapely.intersection(g.geometry.values, wbox))) if len(g) else shapely.Polygon()
+    out["land_ll"] = shapely.make_valid(gk.joined(shapely.intersection(g.geometry.values, wbox))) if len(g) else shapely.Polygon()
     out["entries"] = [_entry(OSM_REF)]
     return out
 

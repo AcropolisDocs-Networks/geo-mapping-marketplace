@@ -125,8 +125,9 @@ def water_layers(plan) -> list:
             and l.gdf is not None and len(l.gdf)]
 
 
-def _land_and_water(plan, frame, lakes: bool):
-    """The map's own ground in display units, cut to a box a little wider than the frame: (land, water)."""
+def _land_and_water(plan, frame, lakes: bool, rough: bool = False):
+    """The map's own ground in display units, cut to a box a little wider than the frame: (land, water). `rough`: near enough to measure a share
+    by, from one layer of the ground at a fifth of a millimetre (the coast of Europe on a poster took two minutes to join up for one number)."""
     import shapely
     from shapely.geometry import box
     vx0, vy0, vx1, vy1 = frame.visible
@@ -137,14 +138,21 @@ def _land_and_water(plan, frame, lakes: bool):
         water = shapely.make_valid(shapely.union_all([shapely.union_all(shapely.intersection(l.gdf.geometry.values, win)) for l in own]))
         return shapely.make_valid(win.difference(water)), water
     land_parts, lake_parts = [], []
+    kinds = {b.get("kind") for b in plan.basemap if b.get("gdf") is not None and len(b["gdf"])}
+    lands = next(((k,) for k in ("land", "country", "state") if k in kinds), ()) if rough else ("land", "country", "state")
+
+    def cut(g):
+        if rough:
+            return shapely.make_valid(shapely.simplify(shapely.clip_by_rect(np.asarray(g, dtype=object), *win.bounds), 0.2 / frame.scale, preserve_topology=False))
+        return shapely.intersection(g, win)
     for b in plan.basemap:
-        if b.get("kind") in ("land", "country", "state") and b.get("gdf") is not None and len(b["gdf"]):
-            land_parts.append(shapely.union_all(shapely.intersection(b["gdf"].geometry.values, win)))
+        if b.get("kind") in lands and b.get("gdf") is not None and len(b["gdf"]):
+            land_parts.append(gk.joined(cut(b["gdf"].geometry.values)))
         elif b.get("kind") == "lake" and lakes and b.get("gdf") is not None and len(b["gdf"]):
-            lake_parts.append(shapely.union_all(shapely.intersection(b["gdf"].geometry.values, win)))
+            lake_parts.append(gk.joined(cut(b["gdf"].geometry.values)))
     if not land_parts:
         return None, None
-    land = shapely.make_valid(shapely.union_all(land_parts))
+    land = shapely.make_valid(gk.joined(land_parts))
     if lake_parts:
         land = shapely.make_valid(land.difference(shapely.union_all(lake_parts)))
     water = shapely.make_valid(win.difference(land))

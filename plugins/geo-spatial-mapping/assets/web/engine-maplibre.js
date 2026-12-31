@@ -1077,19 +1077,22 @@
         var l = style.layers.filter(function (x) { return x.id === fl.layer + "--sym" && x.type === "symbol" && (x.layout || {})["text-variable-anchor"] && map.getLayer(x.id); })[0];
         var fs = (data[fl.layer] || {}).features || [];
         if (!l || !fs.length || fs.length > MOST_LABELS || (l.layout || {})["icon-image"]) return;
-        var gone = {}, turn = {}, keep = {};
+        var gone = {}, turn = {}, keep = {}, under = {}, big = window.__gmMarks || 1, above = l.layout["text-variable-anchor"].length === 1;      // a video's names are drawn larger
         fs.forEach(function (f) {
           var g = f.geometry, words = f.properties && f.properties[fl.field] != null ? String(f.properties[fl.field]) : "";
           if (!g || g.type !== "Point" || !words) return;
-          var q = map.project(g.coordinates), n = Math.min(words.length, 12), wide = 6.6 * Math.max(n, Math.ceil(words.length / Math.max(1, Math.ceil(words.length / 14)))) + 9;
-          function out(a, b) { return gmapView.cut({ left: a, right: b, top: q.y - 9, bottom: q.y + 9 }, w, h, boxes); }
-          if (q.x < -wide || q.x > w + wide || q.y < -20 || q.y > h + 20) return;
+          var q = map.project(g.coordinates), n = Math.min(words.length, 12), wide = (6.6 * Math.max(n, Math.ceil(words.length / Math.max(1, Math.ceil(words.length / 14)))) + 9) * big;
+          function out(a, b) { return gmapView.cut({ left: a, right: b, top: q.y - (above ? 26 : 9) * big, bottom: q.y + (above ? 0 : 9) * big }, w, h, boxes); }
+          if (q.x < -wide || q.x > w + wide || q.y < -20 * big || q.y > h + 20 * big) return;
+          if (window.__gmOver && window.__gmOver.some(function (t) { return q.x > t.left && q.x < t.right && q.y > t.top && q.y < t.bottom; })) under[words] = 1;
+          if (above) { if (out(q.x - wide / 2, q.x + wide / 2)) gone[words] = 1; return; }
           var r = out(q.x, q.x + wide), s = out(q.x - wide, q.x);
           if (r && s) gone[words] = 1; else if (r) turn[words] = 1; else if (s) keep[words] = 1;
         });
-        var a = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), key = [a, left, right].map(function (v) { return v.join("|"); }).join("||");
-        if (key === (cutData[l.id] || "||||")) return;
+        var a = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), covered = Object.keys(under).sort(), key = [a, left, right, covered].map(function (v) { return v.join("|"); }).join("||");
+        if (key === (cutData[l.id] || "||||||")) return;
         cutData[l.id] = key;
+        if (window.__gmOver) offCovered(fl, covered);
         var gap = l.layout["text-radial-offset"], d = typeof gap === "number" ? gap : 1, k = 0.7 * d;
         var to = { left: [d, 0], right: [-d, 0], top: [0, d], bottom: [0, -d], "top-left": [k, k], "top-right": [-k, k], "bottom-left": [k, -k], "bottom-right": [-k, -k] };
         var at = l.layout["text-variable-anchor"].reduce(function (v, w1) { return v.concat([w1, to[w1]]); }, []);
@@ -1100,6 +1103,13 @@
           m.setLayoutProperty(l.id, "text-variable-anchor-offset", left.length + right.length ? ["case", ["in", get, ["literal", left]], ["literal", only(at, /right$/)],
             ["in", get, ["literal", right]], ["literal", only(at, /left$/)], ["literal", at]] : undefined);
         });
+      });
+    }
+    // a video's title, key and compass lie over the ground for good: a mark half under one of them is left out with its name
+    function offCovered(fl, words) {
+      var no = ["!", ["in", ["to-string", ["get", fl.field]], ["literal", words]]];
+      style.layers.filter(function (x) { return x.source && (x.metadata || {})["gm:layer"] === fl.layer && (x.type === "circle" || x.id === fl.layer + "--shape"); }).forEach(function (x) {
+        maps.forEach(function (m) { if (m.getLayer(x.id)) m.setFilter(x.id, words.length ? (x.filter ? ["all", x.filter, no] : no) : (x.filter || null)); });
       });
     }
     var MOST_LABELS = 400;

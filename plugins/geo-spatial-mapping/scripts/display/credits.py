@@ -172,6 +172,7 @@ def plain(source) -> str:
 
 def _clean_product(p) -> str | None:
     s = _SCALE.sub("", str(p or "")).strip(" ,;.")
+    s = re.sub(r"\s*\([^()]*$", "", s).strip(" ,;.")    # 5.32.3 (62-24): "2020 (100 m resolution)" lost its scale and kept "2020 ("
     return s or None
 
 

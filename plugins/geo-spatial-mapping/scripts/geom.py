@@ -1913,3 +1913,63 @@ def to_scale(layer, unit_per_mm: float, *, said: list | None = None, force: bool
         del _THINNED[k]
     _THINNED[id(layer)] = (weakref.ref(layer), asked, out)
     return out
+
+
+SAMPLED = int(_limit("layer_samples_max"))      # features enough to say what share of a layer lies on something
+
+
+def samples(layers, each: int = 40, most: int = SAMPLED):
+    """Points that stand for the features of these layers: a point itself, `each` points along a line. A layer of a continent's 24,000 railway lines was a
+    million points, asked one by one of an unprepared coastline (a minute of a draft): of more than `most` features, evenly spaced ones are taken."""
+    import numpy as np
+    import shapely
+    out = []
+    for values in layers:
+        g = np.asarray(values, dtype=object)
+        g = shapely.get_parts(g[~(shapely.is_missing(g) | shapely.is_empty(g))])
+        if len(g) > most:
+            g = g[np.linspace(0, len(g) - 1, most).astype(int)]
+        dot = shapely.get_type_id(g) == 0
+        out.append(g[dot])
+        lines = g[~dot]
+        lines = np.where(np.isin(shapely.get_type_id(lines), (3,)), shapely.boundary(lines), lines) if len(lines) else lines
+        if len(lines):
+            out.append(shapely.line_interpolate_point(lines[:, None], np.linspace(0, 1, each)[None, :], normalized=True).ravel())
+    return np.concatenate(out) if out else np.empty(0, dtype=object)
+
+
+def joined(shapes):
+    """The union of many areas, joined only where they meet. Land comes as thousands of islands that lie clear of each other: joining the coast of a whole
+    continent as one took over a minute, three times in a build."""
+    import numpy as np
+    import shapely
+    got = shapely.get_parts(np.asarray(shapes, dtype=object).ravel())
+    got = got[(shapely.get_type_id(got) == 3) & ~shapely.is_empty(got)]
+    if not len(got):
+        return shapely.Polygon()
+    order = np.argsort(-shapely.get_num_coordinates(got), kind="stable")
+    got = got[order]                                      # the long coasts first: each is prepared once and asked about the small ones
+    a, b = shapely.STRtree(got).query(got)
+    a, b = a[a < b], b[a < b]
+    shapely.prepare(got[np.unique(a)])
+    met = shapely.intersects(got[a], got[b])
+    a, b = np.r_[a[met], b[met]], np.r_[b[met], a[met]]
+    group = np.arange(len(got))
+    while len(a):                                         # each takes the lowest number of those it meets, until nothing changes
+        new = group.copy()
+        np.minimum.at(new, a, group[b])
+        new = new[new]
+        if (new == group).all():
+            break
+        group = new
+    alone = np.bincount(group, minlength=len(got))[group] == 1
+    out = list(got[alone])
+    order = np.argsort(group[~alone], kind="stable")
+    rest, of = got[~alone][order], group[~alone][order]
+    for piece in np.split(rest, np.flatnonzero(np.diff(of)) + 1) if len(rest) else []:
+        try:
+            whole = shapely.union_all(piece)
+        except shapely.errors.GEOSException:              # an area that crosses itself, as many a hand-drawn or thinned one does: mended first
+            whole = shapely.union_all(shapely.make_valid(piece))
+        out += [p for p in shapely.get_parts(shapely.get_parts(whole)) if p.geom_type == "Polygon"]
+    return shapely.MultiPolygon(out) if len(out) > 1 else out[0]

@@ -1705,7 +1705,11 @@ def main(argv=None) -> int:
             # 5.21.7 (run day 8, item 22): read's options given to fetch were ignored without a word; fetch keeps the whole file in the cache
             if (e.get("delivery") or {}).get("route"):        # 5.22.0: a route takes the box (Open Buildings, WOF) and a time budget
                 bb = [float(v) for v in a.bbox.split(",")] if a.bbox else None
-                print(json.dumps(fetch_route(e, variant=a.variant, bbox=bb, refresh=a.refresh, time_budget_s=a.time_budget_s), indent=2, default=str))
+                got = fetch_route(e, variant=a.variant, bbox=bb, refresh=a.refresh, time_budget_s=a.time_budget_s)
+                print(json.dumps(got, indent=2, default=str))
+                if got.get("done") is False:               # a part of the file read as a success to a script that looks at the exit code alone
+                    print(f"ref_fetch: NOT FINISHED, part of {a.id} is here. Give the same command again to go on from it", file=sys.stderr)
+                    return gc.EXIT_SERVICE
                 return gc.EXIT_OK
             unused = [f"--{k}" for k in ("bbox", "out", "layer", "placetype") if getattr(a, k, None)]
             if a.op == "fetch" and unused:

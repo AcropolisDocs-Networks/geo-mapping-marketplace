@@ -54,8 +54,9 @@ FPS = 25
 MAX_S = 45.0
 SIZES = {"1920x1080": (1920, 1080), "1280x720": (1280, 720), "3840x2160": (3840, 2160), "1080x1080": (1080, 1080), "1080x1350": (1080, 1350)}
 
-# The default order, as a person draws a map: page, pencil guides, frame, the shore and ground, context, the data layers in the order the
-# sheet stacks them, then the names; the title and legend, then the north arrow, scale bar and locator, and the logo and credits close it.
+# The default order: page, pencil guides, frame and title, the shore and ground, the key, the data layers in the order the sheet stacks them, then the
+# names; the north arrow, scale bar and locator, and the logo and credits close it. The title and the key came last, so for twenty-five seconds
+# lines and dots were drawn that nobody could name.
 # `ground` and `layers` are filled in from the sheet: the map's groups up to its first layer, and every gm-layer-* group with what lies among them,
 # in order. The furniture is drawn last (north arrow, scale bar and locator right after the frame would stand on screen from the first seconds), and
 # the paper's instant phase never takes a piece of the furniture (a locator's own background).
@@ -66,12 +67,12 @@ DEFAULT_PHASES = [
      "kind": "instant"},
     {"name": "pencil", "select": ".gm-grid, [class*='gm-grid']", "kind": "fade", "seconds": 1.2},
     {"name": "frame", "select": ".gm-neatline, .gm-border", "kind": "stroke", "seconds": 1.2},
-    {"name": "ground", "select": "@ground", "kind": "stroke", "weight": 1.2},
-    {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.0},
+    {"name": "title", "select": ".gm-title", "kind": "wipe", "seconds": 2.2},
+    {"name": "ground", "select": "@ground", "kind": "stroke", "weight": 0.7},
+    {"name": "legend", "select": ".gm-legend", "kind": "wipe", "seconds": 2.0},
+    {"name": "layers", "select": "@layers", "kind": "stroke", "weight": 1.2},
     {"name": "names", "select": ".gm-names, .gm-labels", "kind": "wipe", "weight": 0.9},
     {"name": "callouts", "select": ".gm-callout", "kind": "wipe", "weight": 0.4},
-    {"name": "title", "select": ".gm-title", "kind": "wipe", "seconds": 2.2},
-    {"name": "legend", "select": ".gm-legend", "kind": "wipe", "seconds": 2.0},
     {"name": "furniture", "select": FURNITURE_SELECT, "kind": "stroke", "seconds": 1.6},
     {"name": "logo", "select": ".gm-logo, .gm-footer, .gm-provider-logo", "kind": "fade", "seconds": 0.8},
 ]

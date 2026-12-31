@@ -2,6 +2,11 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2026-12-31
+
+- `ref.infrastructure.us.hifld.cell-tower` rev 3: holds_only added, the line a map's key carries.
+- `ref.infrastructure.world.cell.opencellid` rev 6: holds_only added, the line a map's key carries.
+
 ## 2026-12-30
 
 - `ref.terrain.antarctica.dem.rema` rev 3: The 10 m and 2 m mosaics are read when the map asks for a finer cell than 32 m; one file of each was opened on 2026-12-30.

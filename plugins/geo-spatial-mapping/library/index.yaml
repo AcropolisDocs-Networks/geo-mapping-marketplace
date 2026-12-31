@@ -956,9 +956,9 @@ entries:
   file: entries/data/ref.infrastructure.us.hifld.cell-tower.yaml
   type: infrastructure
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 432d0a969545
-  entry_digest: a5241a72467e
+  entry_digest: 1e894296adc1
 - id: ref.infrastructure.us.license.fcc-uls
   file: entries/data/ref.infrastructure.us.license.fcc-uls.yaml
   type: infrastructure
@@ -1033,9 +1033,9 @@ entries:
   file: entries/data/ref.infrastructure.world.cell.opencellid.yaml
   type: infrastructure
   status: active
-  rev: 5
+  rev: 6
   tags_digest: 5c277a95f485
-  entry_digest: 420794b4acd1
+  entry_digest: 3324482ad67a
 - id: ref.infrastructure.world.osm.geofabrik
   file: entries/data/ref.infrastructure.world.osm.geofabrik.yaml
   type: infrastructure

@@ -94,6 +94,24 @@ def disclosure(method: str, meters: float, seed: int | None = None) -> str:
     return f"coordinates were displaced at random by up to {m} (seeded, repeatable): drawn positions are not the true positions"
 
 
+def key_note(method: str, meters: float) -> str:
+    """The same for a reader of the sheet, in the key: a map of moved sites that says nothing is read as one of true positions."""
+    m = f"{meters:,.0f} m" if meters < 1000 else f"{meters / 1000:g} km"
+    return f"Positions rounded to a {m} grid, not exact." if method == "precision" else f"Positions moved at random by up to {m}, not exact."
+
+
+def say_in_key(layer: dict, spec: dict | None) -> None:
+    """That note under the layer's own part of the key: once, for the first layer treated so."""
+    p = layer.get("privacy") or {}
+    first = next((ly for ly in (spec or {}).get("layers") or [] if ly.get("privacy") and ly.get("legend") is not False), None)
+    if first is not None and first.get("id") != layer.get("id") or layer.get("legend") is False:
+        return
+    words = key_note(str(p.get("method") or "precision"), float(p["meters"]))
+    lg = layer.get("legend") if isinstance(layer.get("legend"), dict) else {}
+    if words not in str(lg.get("note") or ""):
+        layer["legend"] = {**lg, "note": " ".join(x for x in (str(lg.get("note") or "").strip(), words) if x)}
+
+
 COORD_NAMES = {"lat", "latitude", "lon", "long", "lng", "longitude", "x", "y", "xcoord", "ycoord", "x_coord", "y_coord", "easting", "northing", "point_x", "point_y", "lat_dd", "lon_dd"}
 
 

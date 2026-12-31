@@ -554,7 +554,7 @@ def chart_rows(doc: dict, base: Path | None = None) -> tuple[dict | None, list[d
     if loose:
         fs.append(finding("MAP-STORY-031", "WARN", f"chart rows keyed to no view: {', '.join(loose)}; they stay unlit (name them as the views are named, or key them by clock:)"))
     return {"title": ch.get("title") or "", "rows": rows, "format": ch.get("format"), "clock": ch.get("clock"),
-            "position": ch.get("position") or "lower-left"}, fs
+            "position": ch.get("position") or "auto"}, fs
 
 
 def lit_row(chart: dict, doc: dict, segs: list[dict], t: float) -> dict:
@@ -597,7 +597,7 @@ def raster_keys(plan) -> dict:
             continue
         given = (l.spec or {}).get("raster") or {}
         if lb.get("kind") == "classes" and lb.get("breaks"):
-            out[l.id] = {"classes": [float(b) for b in lb["breaks"]], "labels": [str(it["label"]) for it in lb.get("items") or []], "classes_fixed": True}
+            out[l.id] = {"classes": [float(b) for b in lb["breaks"]], "labels": [str(it["label"]) for it in lb.get("items") or [] if not it.get("nodata")], "classes_fixed": True}
         elif lb.get("kind") == "ramp":
             vals = [float(it["value"]) for it in lb.get("items") or [] if it.get("value") is not None]
             if len(vals) >= 2 and given.get("vmin") is None and given.get("vmax") is None:
@@ -1910,16 +1910,19 @@ def _locator_box(frame, inset: dict, win: tuple, crs: str, sx: float, sy: float,
         ix0, iy0, ix1, iy1 = r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy
         # 5.25.14 (run 21, item 61): the tag went right of the box whatever was there, and ran into the locator's own place name ("In view"
         # over "LUSAKA"); it takes the side, right, below, left or above, inside the locator, where the picture is plainest
-        cands = [(box[2] + 4, box[1]), (box[0], box[3] + 3), (box[0] - 4 - tw, box[1]), (box[0], box[1] - 3 - th)]
+        cands = [(box[2] + 4, box[1]), (box[0], box[3] + 3), (box[0] - 4 - tw, box[1]), (box[0], box[1] - 3 - th),
+                 (box[2] + 4, box[3] - th), (box[2] - tw, box[3] + 3), (box[0] - 4 - tw, box[3] - th), (box[2] - tw, box[1] - 3 - th)]      # each side's other end
         inside = [(x, y) for x, y in cands if ix0 <= x and x + tw <= ix1 and iy0 <= y and y + th <= iy1] or \
                  [(min(max(x, ix0 + 3), ix1 - 3 - tw), min(max(y, iy0 + 3), iy1 - 3 - th)) for x, y in cands]          # never over the locator's own edge
         if tw + 6 > ix1 - ix0:
             return
+        ink_ = sum(w_ * v_ for w_, v_ in zip((0.299, 0.587, 0.114), _hex(t["label"])[:3], strict=True))
 
         def _ink(xy):
             import numpy as np
             a = np.asarray(frame.crop((int(xy[0]), int(xy[1]), int(xy[0] + tw), int(xy[1] + th))).convert("L"), dtype=float)
-            return float(a.std()) if a.size else 1e9
+            # letters are worse than lines: "In view" stood over "UNITED STATES", since the coast beside it was the stronger edge
+            return (float(a.std()) + limits.get("letters_under_tag_weight") * float((abs(a - ink_) < limits.get("letter_tone_near")).mean())) if a.size else 1e9
         at = min(inside, key=_ink)
         d.text(at, "In view", font=f_, anchor="lt", fill=_hex(t["label"]),
                stroke_width=max(1, int(frame.size[0] / 960)), stroke_fill=_hex(t.get("label_halo") or t["background"]))

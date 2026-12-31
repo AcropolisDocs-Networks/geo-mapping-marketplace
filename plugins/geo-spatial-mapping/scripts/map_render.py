@@ -44,7 +44,8 @@ from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
 from display import label_ground  # noqa: E402
 from display import names as dn  # noqa: E402
-from display import country_names as countries_named, empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
+import told_names as tn  # noqa: E402
+from display import area_said, country_names as countries_named, empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
 from label_engine import Rect  # noqa: E402
 
 SIMPLIFY_MM = 0.04
@@ -359,7 +360,8 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
         # 5.29.0 (first pass 7-19, 2-19): fifty quarters in bold capitals outweighed the venues and the boroughs the map names; where the data
         # brings its own names, the quarters wait for the asking (names: {neighbourhoods: true})
         return {"on": False, "why": f"the map's own data names {len(named)} places"}
-    cands = [le.Candidate(mp.upper_name(str(n)), "area", float(x), float(y), (2.0 if s == "macrohood" else 1.0) + float(p or 0) / 1e7,
+    told = tn.message_hoods(plan, cfg)                # 5.32.3 (62-15): the quarters the message names go first (told_names)
+    cands = [le.Candidate(mp.upper_name(str(n)), "area", float(x), float(y), tn.hood_prio(s, p, hood_stem(n) in told),
                           avail_w=1e3, tracking=track, style={"tier": "hood"})
              for n, s, x, y, p in zip(g["name"], g["subtype"], mx, my, g["population"] if "population" in g.columns else [0] * len(g))
              if map_rect.x0 < x < map_rect.x1 and map_rect.y0 < y < map_rect.y1 and (inside is None or inside(x, y)) and not (modern and dn.junk(n))]
@@ -380,11 +382,12 @@ def neighbourhood_names(plan, frame, den: float, cfg: dict, taken: list, out: li
     cap = max(4, int(_area_mm2(plan, frame, map_rect) / (HOOD_CELL_MM ** 2)))
     room = [r.grown(HOOD_GAP_MM) for r in taken]
     res = le.place(cands, map_rect, room, size, 500, floor, avoid=strong)
+    tn.place_told(le, cands, told, res, map_rect, room, taken, size, floor, strong, HOOD_GAP_MM, size * PT, hood_stem)
     kept_ = []
     for p in res.placed:                              # names keep a little room from each other too, the strongest first
         if not any(p.rect.grown(HOOD_GAP_MM * 2).hits(q.rect) for q in kept_):
             kept_.append(p)
-    res.placed = kept_[:cap]
+    res.placed = tn.told_first(kept_, told, cap, hood_stem)
     ground = t["land"] if plan.basemap else t["background"]
     for p in res.placed:
         out.append(sd.text(p.x, p.y, p.text, size, col, weight=400 if modern else 500, anchor=p.anchor, halo=ground, halo_w=max(0.3, size * PT * 0.2), tracking=track,
@@ -407,7 +410,7 @@ HOOD_WORDS = {"subzone", "zone", "planning", "area", "district", "ward", "quarte
 
 def hood_stem(text) -> str:
     """5.25.11 (run 18, issue 53-17): a neighbourhood's name without the words for its kind: "Bayfront Subzone" and "Bayfront" are one place."""
-    words = name_key(text).split()
+    words = name_key(tn.strip_code(text)).split()
     while len(words) > 1 and words[-1] in HOOD_WORDS:
         words.pop()
     return " ".join(words)
@@ -993,7 +996,7 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
     role_attr = ' data-role="context"' if l.role == "context" else (' data-role="contour"' if l.role == "contour" else "")
     gop = f' opacity="{sd.num(l.group_opacity)}"' if getattr(l, "group_opacity", 1.0) < 1 else ""     # 0.17.0: one see-through group
     gop += symbols.ink_note(getattr(l, "flat_at", ()))
-    g = [f'<g id="gm-layer-{sd.esc(l.id)}" data-layer="{sd.esc(l.id)}"{role_attr}{gop}>']
+    g = [f'<g id="gm-layer-{sd.esc(l.id)}" data-layer="{sd.esc(l.id)}"{role_attr}{tn.emphasis_attr(l, sd.esc)}{gop}>']
     if l.kind != "raster" and l.role not in ("context", "contour"):
         rep.setdefault("drawn_classes", {}).setdefault(str(l.id).removesuffix("--rest"), set())
     if l.kind == "raster":
@@ -1050,6 +1053,10 @@ def layer_group(plan: mp.Plan, l, frame: lo.Frame, rep: dict, obstacles: list) -
                     seen_class(rep, l, ci)
                     edge = symbols.edge_line(m) if m.dash and m.stroke_mm > 0 else None      # one dash along a border two areas share, not two out of step
                     m = symbols.without_edge(m) if edge else m
+                    tone = symbols.one_tone(geoms[sel], m) if l.role == "polygons" and not merge and not page else None
+                    if tone is not None:                   # the fill once, then each area's own edge over it
+                        g.append(area_open(symbols.without_edge(m), sketch_fill(plan, l, m.fill, g), rule) + f'<path d="{sd.polygon_path(tone)}"/></g>')
+                        m = symbols.replace(m, fill=None)
                     if m.kind != "none":
                         g.append(area_open(m, sketch_fill(plan, l, m.fill, g) if m.fill else "none", rule))
                         emit(sel)
@@ -2443,21 +2450,25 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         t_rect = best["placed"]["title"]["rect"]
         t_cov = lo.covered_fraction(best["frame"], best["occ"], [t_rect])
         if t_cov > TITLE_COVER_MAX:
-            strip = t_rect.y1 - map_rect.y0 + lo.CORNER_INSET_MM
-            alts = [fit_search((0.0, strip, 0.0, 0.0)) if fit_mode not in ("shrink", "fixed") else evaluate((0.0, strip, 0.0, 0.0))]
+            low = t_rect.y0 - map_rect.y0 > map_rect.y1 - t_rect.y1         # a title set at the foot of the map: its strip is there
+            strip = (map_rect.y1 - t_rect.y0 if low else t_rect.y1 - map_rect.y0) + lo.CORNER_INSET_MM
+            room = (0.0, 0.0, 0.0, strip) if low else (0.0, strip, 0.0, 0.0)
+            alts = [fit_search(room) if fit_mode not in ("shrink", "fixed") else evaluate(room)]
             # ...and only when the other elements do not take the data the title gave back (the map moved into the legend's corner)
             ok_t = [c for c in alts if not c["err"] and "title" in c["placed"] and c["frame"].scale >= max(TITLE_SHRINK_MIN * best["frame"].scale, framing.least_size(spec, 0.0) * full_scale * (1 - 1e-9))
                     and lo.covered_fraction(c["frame"], c["occ"], [c["placed"]["title"]["rect"]]) <= TITLE_COVER_MAX
                     and c["cover"] <= best["cover"] + 1e-9]
             other = other_title_corner(lo.corner("title", els)[0]) if not (els.get("title") or {}).get("position") else None
-            c_o = None
-            if other and not ok_t:
-                title_try["corner"] = other
-                c_o = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
+            c_o, o_cov = None, 1.0
+            for other_ in [other, *(("lower-right", "lower-left") if tbox.get("box") == "title-block" else ())] if other and not ok_t else []:      # a drawing's block stands in any corner
+                title_try["corner"] = other_
+                c_t = evaluate(best["reserve"], best.get("pan", (0.0, 0.0)))
                 title_try["corner"] = None
-                if c_o["err"] or "title" not in c_o["placed"] or c_o["cover"] > best["cover"] + 1e-9 or \
-                        lo.covered_fraction(c_o["frame"], c_o["occ"], [c_o["placed"]["title"]["rect"]]) > TITLE_COVER_MAX:
-                    c_o = None
+                if c_t["err"] or "title" not in c_t["placed"] or c_t["cover"] > best["cover"] + 1e-9:
+                    continue
+                t_cov2 = lo.covered_fraction(c_t["frame"], c_t["occ"], [c_t["placed"]["title"]["rect"]])
+                if t_cov2 <= TITLE_COVER_MAX and (c_o is None or t_cov2 < o_cov - 1e-9):
+                    c_o, o_cov, other = c_t, t_cov2, other_                      # the corner that hides the least
             if ok_t:
                 pick_t = max(ok_t, key=lambda c: c["frame"].scale)
                 rep.setdefault("notes", []).append(f"the map was set below the title so the title and subtitle are off the data (they covered {t_cov:.0%} of it); "
@@ -2684,7 +2695,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                 # frame's land the data covers says whether the frame is too wide; MAP-CART-009 reads it
                 try:
                     import treatments as trm
-                    land, _w = trm._land_and_water(plan, frame, True)
+                    land, _w = trm._land_and_water(plan, frame, True, rough=True)
                     if land is not None and not land.is_empty:
                         lv = land.intersection(shapely.box(vx0, vy0, vx1, vy1))
                         if lv.area > 0:
@@ -2751,6 +2762,7 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
         rep.setdefault("notes", []).append(glow.note(plan._glow))
     plan._overlay_rects = [v["rect"] for v in placed.values()]      # 5.23.0 (fixkeys 6): charts keep off the key and the other overlays
     layer_svgs, point_obstacles = draw_layers(plan, frame, rep)
+    findings += [f("MAP-SPEC-005", "WARN", m, d, layer=d["layer"]) for m, d in figure_place.points_hidden(plan, placed)]
     body += layer_svgs
     if getattr(plan, "polar_cap", None):               # 5.25.17 (run 24, item 71): the round edge of a map cut at a parallel
         mat_, off_ = polar_mat(plan, frame, t)
@@ -2932,8 +2944,7 @@ def _render_labels(H, W, banner_h, banner_on, blocks, body, border, co_svg, dt_c
         r = placed["title"]["rect"]
         cells = None
         if tbox.get("box") == "title-block":
-            cells = [("Drawing no.", spec["id"]), ("Date", today().isoformat()), ("Scale", info.get("ratio") or ""),
-                     ("Revision", str((els.get("title") or {}).get("revision") or "A")), ("Drawn by", plan.brand_name), ("Sheet", plan.tpl_name)]
+            cells = block_cells(plan, els.get("title") or {}, info.get("ratio") or "")
         ov.append(draw_title_box(tbox, r.x0, r.y0, t, cells))
     if "logo" in placed and logo_box:
         r = placed["logo"]["rect"]
@@ -3022,6 +3033,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
     plan.__dict__["_hatch"] = {}
     sd.SCRIPT_FALLBACK.clear()                            # 5.21.1 (item 14): text in a script with no face here is said at the end
     sb.REGION_COUNTRIES.set(list(plan.region.countries) if getattr(plan, "region", None) is not None else None)   # 3.0.0 (G-10)
+    sb.WORDS_UNITS.set(sb.words_units(spec))
     OWN_COUNTRIES.set(own_countries(plan))
     if getattr(plan, "style", None) is not None:          # 1.4.0: the plan's pack faces (another plan may have been prepared since)
         tm.use_type({r: f_ for r, f_ in plan.style.type.items() if not f_.get("brand")} or None)
@@ -3170,6 +3182,7 @@ def render(plan: mp.Plan, frame: "lo.Frame | None" = None, elements_off=()) -> R
 
 
 # ---------------------------------------------------------------------------------------------------------------- labels
+DOTS_HALO = limits.get("name_halo_over_dots")
 SAME_NAME_MM = 40.0        # a place name is left out when a data label within this distance says the same name (1.14.0)
 
 
@@ -3480,6 +3493,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
         strength_ = float(getattr(l, "fill_opacity", 1.0) or 0.0) * float(getattr(l, "group_opacity", 1.0) or 1.0)
         waters_ = not classic_ and l.role != "proportional" and area_names.of_waters([p.text for p in res.placed])
         one_ = dn.one_ink([colorlib.drawn_fill(p.fill, strength_, t["land"]) for p in res.placed if p.fill], t) if not classic_ else None
+        dots_ = [] if classic_ or l.kind != "polygon" else [r for rs in (getattr(plan, "_obstacles_by_layer", None) or {}).values() for r in rs]      # small symbols a name had to lie over: its halo takes them out from under the letters
         for p in res.placed:
             fg, halo = t["label"], t["label_halo"]
             if p.fill and not hatched_:                   # text and halo swap when the fill is dark, so contrast holds on every class
@@ -3491,11 +3505,11 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                     halo = p.fill                         # 0.18.0: a halo in the fill's own colour breaks the lines under the text, no sticker
             fg = ty_["color"] or (water_label_color(t) if waters_ and fg == t["label"] else fg)
             out.append(sd.text(p.x, p.y, p.text, size, fg, anchor=p.anchor, halo=halo,
-                               halo_w=max(0.3, size * PT * 0.22), weight=p.weight or 400, slant=WATER_SLANT_DEG if waters_ else 0.0))
+                               halo_w=max(0.3, size * PT * 0.22 * (DOTS_HALO if any(r.hits(p.rect) for r in dots_) else 1.0)), weight=p.weight or 400, slant=WATER_SLANT_DEG if waters_ else 0.0))
             taken.append(p.rect.grown(le.PAD_MM))
             if l.kind == "polygon":
                 plan.__dict__.setdefault("_area_label_rects", []).append(p.rect)
-            said.append((name_key(dn.bare(p.text)), (p.rect.x0 + p.rect.x1) / 2, (p.rect.y0 + p.rect.y1) / 2))
+            said.append((name_key(dn.bare(area_said.told(p.text))), (p.rect.x0 + p.rect.x1) / 2, (p.rect.y0 + p.rect.y1) / 2))
     said.extend((getattr(plan, "_in_detail", None) or {}).get("said") or [])
     plan._data_label_texts = said                         # 1.14.0: the place names leave out a name a data label already says
     stats["total_candidates"] = sum(v["placed"] + v["dropped_collision"] + v["dropped_size"] + v["dropped_outside"] for v in stats["layers"].values())
@@ -4545,19 +4559,11 @@ def subject_at_sea(plan) -> bool:
     if not subj:
         return getattr(plan, "look", "classic") != "classic" and _areas_at_sea(plan, lu)
     try:
-        pts = []
-        for l in subj:
-            for g in l.gdf.geometry.values:
-                if g is None or g.is_empty:
-                    continue
-                if g.geom_type in ("Point", "MultiPoint"):
-                    pts += list(getattr(g, "geoms", [g]))
-                else:
-                    pts += [g.interpolate(f, normalized=True) for f in np.linspace(0, 1, 40)]
-        if not pts:
+        pts = gk.samples([l.gdf.geometry.values for l in subj])
+        if not len(pts):
             return False
-        on_land = shapely.contains(lu, np.asarray(pts, dtype=object))
-        return float(np.mean(on_land)) < 0.5
+        shapely.prepare(lu)
+        return float(np.mean(shapely.contains(lu, pts))) < limits.get("subject_on_land_min")
     except Exception:  # noqa: BLE001
         return False
 
@@ -5514,12 +5520,14 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
         ref_ink = admin_label_color(t)[0]
         msg_l = str(cfg.get("_message") or "").lower()
         names_here = {dn.key(n) for n in sel_names} if modern else set()
+        named_ = area_said.Print(plan, said) if modern else None
         home_off = None
         if "_out" in sel.columns and bool(sel["_out"].any()):
             home_off = home_keep_off(OWN_COUNTRIES.get(), window, plan.crs, frame)
         subject_ = _subject_mm(plan, frame) if modern and (about_ is not None or getattr(plan, "focus_sheet", None) is not None) else None
         subject_ = None if subject_ is None else shapely.union_all([shapely.Polygon(q.exterior) for q in shapely.get_parts(subject_) if q.geom_type == "Polygon"])      # a hole in it is inside it: the City of London
         subject_off = area_keep_off(subject_)
+        areas_off = area_keep_off(named_.on_sheet(plan, frame)) if modern else None          # a town let through is outside them, and so is its name
         for i in np.where(vis)[0]:
             x, y = float(mx[i]), float(my[i])
             if corridor is not None:
@@ -5565,8 +5573,11 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 continue
             pk = name_key(text)
             if any(says_place(k, pk) and abs(lx - x) < SAME_NAME_MM and abs(ly - y) < SAME_NAME_MM for k, lx, ly in said) or (
-                    modern and _said_otherwise(said, sel.iloc[i], text, x, y)):
+                    modern and (_said_otherwise(said, sel.iloc[i], text, x, y) or named_.says(pk, *ll_[i]))):
                 pstats["same_as_label"] = pstats.get("same_as_label", 0) + 1      # 1.14.0: Bremerton was named twice
+                continue
+            if modern and tr != "capital" and text.lower() not in msg_l and named_.holds(*ll_[i]):
+                pstats["in_named_areas"] = pstats.get("in_named_areas", 0) + 1
                 continue
             # 5.6.0 (Q-07): with a story subject (a line or point the map is about), a capital the words do not name is a reference name:
             # set in its own case, a weight lighter and in the muted reference ink, one tier below the story's labels; a capital the
@@ -5595,7 +5606,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                                                   "pop": float(pd_num(sel["pop_max"].iloc[i]) if "pop_max" in sel.columns else 0.0),
                                                   "mine": mine_, "abroad": bool(abroad_[i]), "no_dot": bool(covered_), "geonames": str(sel_names[i]) in (towns_from or ()),
                                                   "home": (None if "_home" not in sel.columns or sel["_home"].iloc[i] is None else bool(sel["_home"].iloc[i]))},
-                                           keep_off=home_off if foreign_ else subject_off if subject_ is not None and subject_.distance(shapely.Point(x, y)) > COAST_SLACK_MM else None))
+                                           keep_off=home_off if foreign_ else areas_off if areas_off else subject_off if subject_ is not None and subject_.distance(shapely.Point(x, y)) > COAST_SLACK_MM else None))
         n_said = len({k for k, _x, _y in said})
         if cfg["places"] == "auto" and n_said >= 5 and tier.get("tier") in ("world", "continental"):
             # 5.24.2 (run 10, item 29.14): over a map of labelled data places (twenty cities), the reference names never outnumber them: at
@@ -6663,7 +6674,7 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
     win = None
     if modern and around is None and state and not (state.get("metro") or state.get("place")) and "max_zoom_out" not in cfg:
         sb_ = state["bounds"]
-        if max(sb_[2] - sb_[0], sb_[3] - sb_[1]) > LOCATOR_NEAR_ZOOM * max(mbox[2] - mbox[0], mbox[3] - mbox[1]):
+        if max(sb_[2] - sb_[0], sb_[3] - sb_[1]) > LOCATOR_NEAR_ZOOM * max(mbox[2] - mbox[0], mbox[3] - mbox[1]) and not cfg.get("_outline"):
             # a city on the outline of its whole country is a speck that says nothing of where in the country it lies
             plan.notes.append(f"locator: {state['name']} is more than {LOCATOR_NEAR_ZOOM:g} times the map across, so the inset shows the land around the map")
             state, factor = None, LOCATOR_NEAR_ZOOM
@@ -6789,6 +6800,11 @@ def build_inset(plan: mp.Plan, cfg: dict, tpl: dict, force: bool = False):
         # over the S-tog page's tiles); it is drawn again zoomed out four times as far, then on the world context
         plan.notes.append("locator: no outline fell inside the inset at this zoom, so it is drawn zoomed out further")
         again = build_inset(plan, {**cfg, "_widened": True, "max_zoom_out": factor * 4, "state_outline": False}, tpl, force)
+        if again is not None and not _inset_blank(again["paths"], again["focus"], again["water"], again.get("_edges"), w, h, LOCATOR_LINE_LEAST):
+            return again
+        whole = build_inset(plan, {**cfg, "_widened": True, "_outline": True}, tpl, force) if not cfg.get("_outline") else None
+        if whole is not None and whole.get("state"):       # one stadium's streets: the outline of its state says where, a dot in it
+            return whole
         if again is not None and not _inset_blank(again["paths"], again["focus"], again["water"], again.get("_edges"), w, h):
             return again
         again = build_inset(plan, {**cfg, "_widened": True, "extent": "world", "max_zoom_out": max(factor * 8, 20.0)}, tpl, force)
@@ -6863,7 +6879,7 @@ def near_names(plan, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: 
         out["countries"] = rows if len(rows) > 1 else []
     except Exception:  # noqa: BLE001 - the locator is drawn without its names
         pass
-    got = metro_names(_locator_layer(mp.load_ref_layer(mp.BASEMAP_REFS["countries_50"])[0], crs, cx, cy), "NAME", crs, cx, cy, win, fr, mbox, w, h, plan=plan)
+    got = metro_names(_locator_layer(mp.load_ref_layer(mp.BASEMAP_REFS["countries_50"])[0], crs, cx, cy), "NAME", crs, cx, cy, win, fr, mbox, w, h, plan=plan, far=True)
     out["cities"] = got["cities"]
     if got.get("mapped_city"):
         out["mapped_city"] = got["mapped_city"]
@@ -6957,6 +6973,7 @@ def _as_the_ground_names_it(plan, town, crs) -> str:
 
 SAME_TOWN_KM = limits.get("locator_same_town_km")
 LOCATOR_NEAR_ZOOM = limits.get("locator_near_zoom")          # past this the whole state or country is not the locator of a map
+LOCATOR_LINE_LEAST = limits.get("locator_line_least")
 LOCATOR_AROUND_MOST = limits.get("locator_around_most")
 LOCATOR_ISLANDS = limits.get("locator_islands_share")
 LOCATOR_COUNTRY_SHARE = limits.get("locator_country_share")
@@ -7002,7 +7019,7 @@ def admin2_units(plan) -> tuple[tuple | None, str]:
         return None, f"geoBoundaries ADM2 for {iso3} could not be read: {str(ex).splitlines()[0][:160] if str(ex) else type(ex).__name__}"
 
 
-def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: float, h: float, plan=None) -> dict:
+def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr, mbox: tuple, w: float, h: float, plan=None, far: bool = False) -> dict:
     """5.6.0 (Q-11): what a metro locator (a town in its county and the counties round it) needs to read as a place: the state it is in, and
     the one or two largest cities in the window that the box does not cover (Phoenix beside Gilbert). -> {state_name, cities: [{name, x, y}]}."""
     import shapely
@@ -7021,6 +7038,7 @@ def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr,
         near = near[~near.geometry.within(shapely.box(*mbox))]
         # 5.11.0 (J15): a map of the region's largest city names that city beside its box, never the smaller cities round it
         # (the Seattle locator named Tacoma and Bremerton); a neighbour is named only when it is larger than anything the map shows
+        round_it = near
         if "pop_max" in near.columns and len(inside):
             top_in = inside.sort_values("pop_max", ascending=False).iloc[0]
             near = near[near["pop_max"] > float(top_in["pop_max"])]
@@ -7029,6 +7047,8 @@ def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr,
             at = gk.degrees(inside.loc[inside.index == top_in.name]).geometry.iloc[0]
             if not locator.wider_than_a_city(mbox, crs) and (about is None or about.holds(float(at.x), float(at.y))):
                 out["mapped_city"] = _as_the_ground_names_it(plan, top_in, crs)
+        if far and "pop_max" in near.columns and not len(near):
+            near = locator.well_away(round_it, mbox, win)        # no city is larger than the one mapped: Puebla and Acapulco still say where Mexico City is
         if "pop_max" in near.columns and len(near):
             near = near.sort_values("pop_max", ascending=False).head(LOCATOR_CITIES)
             geoms, keep = to_sheet(near, fr, True)
@@ -7044,9 +7064,9 @@ def metro_names(areas, name_col: str, crs, cx: float, cy: float, win: tuple, fr,
     return out
 
 
-def _inset_blank(paths, focus, water, edges, w: float, h: float) -> bool:
+def _inset_blank(paths, focus, water, edges, w: float, h: float, least: float = 0.0) -> bool:
     """5.22.0: True when nothing drawn on the locator marks a place: no land outline, no water and no edge inside its frame (an edge on the
-    frame's rim does not count)."""
+    frame's rim does not count), or its lines are shorter than `least` of the locator's width (a corner of the sea beside bare land)."""
     if not paths and not focus and not water:
         return True
     if edges is None or getattr(edges, "is_empty", True):
@@ -7054,7 +7074,8 @@ def _inset_blank(paths, focus, water, edges, w: float, h: float) -> bool:
     try:
         import shapely
         inner = shapely.box(0.8, 0.8, max(w - 0.8, 1.0), max(h - 0.8, 1.0))
-        return bool(shapely.intersection(edges, inner).is_empty) and not water and not focus
+        seen = shapely.intersection(edges, inner)
+        return bool(seen.is_empty) and not water and not focus or float(seen.length) < least * w
     except Exception:  # noqa: BLE001
         return False
 
@@ -7319,8 +7340,10 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
             out.append("</g>")
     d = inset_box_path(inset, visible or inset["main_visible"])
     box_rect = None
+    drawn_later = []
     if (highlight or {}).get("style") == "none":
-        d = ""
+        nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", d or "")]      # a tour draws the box itself, moving: no name stands where it opens
+        drawn_later, d = [Rect(min(nums[0::2]), min(nums[1::2]), max(nums[0::2]), max(nums[1::2]))] if len(nums) >= 4 else [], ""
     if d:
         hl = highlight or {}
         style = hl.get("style", "box") if hl.get("style", "box") in INSET_HIGHLIGHTS else "box"
@@ -7372,7 +7395,7 @@ def draw_inset(inset: dict, x: float, y: float, t: dict, visible: tuple | None =
             out.append(sd.text(pick[0][0], pick[0][1], lab["text"], pt, t["label"], weight=500, anchor="middle", halo=t["land"], halo_w=INSET_HALO_MM, tracking=track,
                                extra=' data-role="inset-state"'))
             lab_rect = pick[1]
-    taken_i = ([box_rect.grown(0.6)] if box_rect else []) + ([lab_rect.grown(0.6)] if lab_rect else [])
+    taken_i = [b.grown(0.6) for b in ([box_rect] if box_rect else drawn_later)] + ([lab_rect.grown(0.6)] if lab_rect else [])
     rows_ = sorted(inset.get("countries") or [], key=lambda c: not c.get("home"))        # the countries of a locator that outlines none, each on its own land where it fits
     for c in rows_:
         cp = max(5.0, min_pt, label_pt - 1.5)
@@ -7517,8 +7540,10 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
         w, h = w + 2 * pad, h + 2 * pad
     elif box == "title-block":
         import ornaments
-        w, h = ornaments.title_block_size(text, min(size, 13.0))
-        size = min(size, 13.0)
+        k = ornaments.block_scale(fonts)
+        size, sp, tl = min(size, ornaments.BLOCK_TITLE_PT * k), min(sp, ornaments.BLOCK_TITLE_PT * k * 0.66), []
+        sl, pad = wrap_lines(sub, maxw, sp, 400, 2)[0] if sub else [], k
+        w, h = ornaments.title_block_size(text, size, sl, sp, block_cells(plan, el), k)
     # 5.11.0 (J18, eval STYLE-4): over a picture (imagery, a raster) the default halo is the crisp one: the glow read as a haze over the photo
     over_picture = any(getattr(l, "role", None) == "raster" and (getattr(l, "entry", None) or {}).get("id", "").find("imagery") >= 0
                        for l in getattr(plan, "layers", []) or [])
@@ -7532,6 +7557,12 @@ def title_box(plan: mp.Plan, fonts: dict, map_rect: Rect, findings: list, text_c
         halo = "glow"
     return {"text": text, "lines": lines, "size": size, "sub": sl, "tag": tl, "sub_pt": sp, "w": w, "h": h, "frame": fl, "frame_pt": fpt, "box": box, "pad": pad,
             "halo": halo, "widened": widened, "sub_italic": subtitle_italic(el)}
+
+
+def block_cells(plan, el: dict, scale: str = "1:00,000,000") -> list[tuple[str, str]]:
+    """What a drawing block says under its title; `scale` stands for itself while the block is measured."""
+    return [("Drawing no.", plan.spec["id"]), ("Date", today().isoformat()), ("Scale", scale), ("Revision", str(el.get("revision") or "A")), ("Drawn by", plan.brand_name),
+            ("Sheet", plan.tpl_name)]
 
 
 def subtitle_italic(el: dict) -> bool:
@@ -7566,7 +7597,7 @@ def title_halo(style: str, size_pt: float, thin_w: float) -> tuple[float, list |
 def draw_title_box(b: dict, x: float, y: float, t: dict, cells: list | None = None) -> str:
     if b.get("box") == "title-block":                    # 1.4.0 (R2-ORN): an engineering drawing block
         import ornaments
-        return ornaments.title_block(x, y, b["w"], b["h"], b["text"], b["size"], cells or [], t)
+        return ornaments.title_block(x, y, b["w"], b["h"], b["text"], b["size"], cells or [], t, sub=b["sub"], sub_pt=b["sub_pt"], k=b["pad"])
     pre = ""
     if b.get("box") == "cartouche":                      # 1.4.0 (R2-ORN): an ornamental frame round the title (corners keep their size)
         import ornaments
@@ -7782,7 +7813,8 @@ def draw_footer(plan: mp.Plan, tpl: dict, fonts: dict, info: dict, findings: lis
                                                       "footer fits; the full credits are in the provenance record"))
             info["footer_short_credits"] = "bare"
     if need > r.h + 0.2:
-        findings.append(f("MAP-SPEC-005", "BLOCK", f"the footer notes need {need:.0f} mm but the template allows {r.h:.0f} mm at the minimum text size; shorten the notes or use a larger template"))
+        findings.append(f("MAP-SPEC-005", "BLOCK", f"the footer notes need {need:.0f} mm but the template allows {r.h:.0f} mm at the minimum text size. "
+                          f"Give them the room (elements.source_note.room_mm: {math.ceil(need)}, taken from the map), shorten the notes you wrote, or use a larger template"))
     out = ['<g class="gm-footer">']
     y = r.y0 + npt * PT * 0.95
     lx_ = r.x0

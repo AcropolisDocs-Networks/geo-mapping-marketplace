@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -169,12 +170,31 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
 
 import contextvars as _cv
 REGION_COUNTRIES: "_cv.ContextVar[list | None]" = _cv.ContextVar("gmap_region_countries", default=None)
+WORDS_UNITS: "_cv.ContextVar[str | None]" = _cv.ContextVar("gmap_words_units", default=None)
+_KM = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:km|kilomet(?:er|re)s?)\b(?!\s*[²2])", re.I)
+_MI = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:mi|miles?)\b(?!\s*[²2])", re.I)
+
+
+def words_units(spec: dict) -> str | None:
+    """The distance unit the map's own words count in ("4 to 17 km away"), when they use one and only one: its scale bar measures in the same,
+    whatever the country's roads do. None: the words name no distance, or both."""
+    el = spec.get("elements") or {}
+    said = [(el.get("title") or {}).get("text"), (el.get("title") or {}).get("subtitle"), (el.get("legend") or {}).get("title")]
+    for l in spec.get("layers") or []:
+        g, c = l.get("legend") or {}, l.get("classification") or {}
+        said += [g.get("title"), g.get("note"), l.get("title"), *(c.get("order") or []), *(c.get("labels") or [] if isinstance(c.get("labels"), list) else [])]
+    words = " \n ".join(str(s) for s in said if s)
+    km, mi = bool(_KM.search(words)), bool(_MI.search(words))
+    return ("km" if km else "mi") if km != mi else None
 
 
 def units_auto(crs, bbox) -> tuple[str, str, list]:
     """units: auto (1.5.0, R3-UNITS): the distance units of the country under the centre (data/countries.yaml), with the reason, and the
     countries in the window whose units differ (MAP-LOC-002). Replaces the old US box, which gave Canada and Mexico miles (U2)."""
     import geo_locale as gl
+    said = WORDS_UNITS.get()
+    if said:
+        return said, f"the map's own words count in {'miles' if said == 'mi' else 'kilometres'}", []
     reg = REGION_COUNTRIES.get()
     if reg:                                   # 3.0.0 (G-10): the units of the region's own countries, not of whatever the window reaches
         units = {c: (gl.country(c) or {}).get("units", "km") for c in reg}

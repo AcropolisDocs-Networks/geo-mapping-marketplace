@@ -44,8 +44,18 @@ def kind_of(el) -> str | None:
     return None
 
 
-def variant(svg_text: str, drop: set[str], drop_text: bool = False, drop_page: bool = False) -> str:
-    """The SVG with the groups of the kinds in `drop` removed (see the module docstring)."""
+SUPPORTING = ("supporting", "background")
+
+
+def has_supporting(svg_text: str) -> bool:
+    """5.32.3 (62-20): the sheet has a data layer drawn as supporting or background and one drawn at full strength."""
+    return bool(re.search(r'data-emphasis="(?:supporting|background)"', svg_text)) and bool(
+        re.search(r'<g id="(?:p\d+-)?gm-layer-[^"]*" data-layer="[^"]*"(?![^>]*data-emphasis=)(?![^>]*data-role="(?:context|contour)")', svg_text))
+
+
+def variant(svg_text: str, drop: set[str], drop_text: bool = False, drop_page: bool = False, drop_supporting: bool = False) -> str:
+    """The SVG with the groups of the kinds in `drop` removed (see the module docstring); `drop_supporting` also takes out the data layers
+    drawn as supporting or background (5.32.3, 62-20: a best-server mesh over the whole frame made all of it the data's focus)."""
     from lxml import etree
     import map_preview as pv
     root = etree.fromstring(svg_text.encode("utf-8"), pv._parser())
@@ -53,7 +63,8 @@ def variant(svg_text: str, drop: set[str], drop_text: bool = False, drop_page: b
     kill = []
     # 5.20.0 (run day 2, item 4): a path too: the focus mask is one <path class="gm-focus-mask">, and it was left in the tour's furniture overlay
     for g in root.iter(f"{ns}g", f"{ns}svg", f"{ns}image", f"{ns}rect", f"{ns}path"):
-        if kind_of(g) in drop or (drop_page and any(c in PAGE for c in (g.get("class") or "").split())):
+        if kind_of(g) in drop or (drop_page and any(c in PAGE for c in (g.get("class") or "").split())) or (
+                drop_supporting and g.get("data-emphasis") in SUPPORTING and kind_of(g) == "data"):
             kill.append(g)
     if drop_text:
         kill += list(root.iter(f"{ns}text"))

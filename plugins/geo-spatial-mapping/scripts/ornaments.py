@@ -19,6 +19,7 @@ import svg_draw as sd
 import textmeasure as tm
 from layout import Rect
 import geom as gk
+import limits
 
 PT = tm.PT_MM
 BORDER_MM = {"single": 0.0, "double": 1.6, "bar-border": 3.2, "dentil": 3.0}
@@ -201,29 +202,54 @@ def corner_size(w: float, h: float, corner: float = CORNER_MM) -> float:
 
 
 # ---------------------------------------------------------------------------------------------------------------- title block
-def title_block_size(title: str, pt: float) -> tuple[float, float]:
+BLOCK_TITLE_PT, BLOCK_LABEL_PT = limits.get("title_block_pt"), limits.get("title_block_label_pt")        # the block's title, and the label size of the sheets it was drawn for
+
+
+def block_scale(fonts: dict) -> float:
+    """How much larger than on a letter sheet a drawing block stands: with the sheet's own type (an Arch D poster's block had a 13 pt title over 4 pt captions)."""
+    return max(1.0, float(fonts.get("label") or BLOCK_LABEL_PT) / BLOCK_LABEL_PT)
+
+
+def _block_type(k: float) -> tuple[float, float, float]:
+    """(the captions' size, the values' size, a row's height in mm)"""
+    return 7.0 * k, 7.5 * k, 8.8 * k
+
+
+def _columns(cells: list[tuple[str, str]], k: float) -> list[float]:
+    cap, val, _rh = _block_type(k)
     with tm.role("title"):
-        w = max(72.0, tm.width_mm(title, pt, 700) + 6.0)
-    return w, pt * PT * 1.6 + 2 * 7.2 + 1.0
+        return [max([tm.width_mm(str(c).upper(), cap, 400) for c, _v in cells[i::3]] + [tm.width_mm(str(v), val, 600, tnum=True) for _c, v in cells[i::3]] + [14.0 * k]) + 3.0 * k
+                for i in range(3)]
 
 
-def title_block(x: float, y: float, w: float, h: float, title: str, pt: float, cells: list[tuple[str, str]], t: dict) -> str:
-    """An engineering drawing block: the title across the top, then two rows of three cells (a small caption over its value)."""
+def title_block_size(title: str, pt: float, sub: list[str] | None = None, sub_pt: float = 0.0, cells: list[tuple[str, str]] | None = None, k: float = 1.0) -> tuple[float, float]:
+    with tm.role("title"):
+        w = max([72.0 * k, tm.width_mm(title, pt, 700) + 6.0 * k, sum(_columns(cells or [], k))] + [tm.width_mm(x, sub_pt, 400) + 6.0 * k for x in sub or []])
+    return w, pt * PT * 1.6 + len(sub or []) * sub_pt * PT * 1.35 + (sub_pt * PT * 0.35 if sub else 0.0) + 2 * _block_type(k)[2]
+
+
+def title_block(x: float, y: float, w: float, h: float, title: str, pt: float, cells: list[tuple[str, str]], t: dict, *, sub: list[str] | None = None, sub_pt: float = 0.0,
+                k: float = 1.0) -> str:
+    """An engineering drawing block: the title across the top with the subtitle under it, then two rows of three cells (a small caption over its value)."""
     ink = t.get("ornament") or t["label"]
-    out = ['<g class="gm-title gm-title-block">', sd.rect(x, y, w, h, t["background"], ink, 0.35)]
-    th = pt * PT * 1.6
+    cap_pt, val_pt, rh = _block_type(k)
+    out = ['<g class="gm-title gm-title-block">', sd.rect(x, y, w, h, t["background"], ink, 0.35 * k)]
+    th = h - 2 * rh
     with tm.role("title"):
-        out.append(sd.text(x + 3.0, y + th * 0.72, title, pt, t["label"], weight=700, extra=' id="gm-title-text"'))
-    out.append(f'<path d="M{sd.num(x)} {sd.num(y + th)}H{sd.num(x + w)}" stroke="{ink}" stroke-width="0.25"/>')
-    cw, rh = w / 3, 7.2
+        out.append(sd.text(x + 3.0 * k, y + pt * PT * 1.15, title, pt, t["label"], weight=700, extra=' id="gm-title-text"'))
+        for i, line in enumerate(sub or []):
+            out.append(sd.text(x + 3.0 * k, y + pt * PT * 1.6 + (i + 0.8) * sub_pt * PT * 1.35, line, sub_pt, t["label"], weight=400))
+    out.append(f'<path d="M{sd.num(x)} {sd.num(y + th)}H{sd.num(x + w)}" stroke="{ink}" stroke-width="{sd.num(0.25 * k)}"/>')
+    cols = _columns(cells[:6], k)
+    cols = [c * w / sum(cols) for c in cols]
     for i, (cap, val) in enumerate(cells[:6]):
         r, c = divmod(i, 3)
-        cx, cy = x + c * cw, y + th + r * rh
+        cx, cy = x + sum(cols[:c]), y + th + r * rh
         if c:
-            out.append(f'<path d="M{sd.num(cx)} {sd.num(cy)}v{sd.num(rh)}" stroke="{ink}" stroke-width="0.18"/>')
-        out.append(sd.text(cx + 1.2, cy + 2.4, cap.upper(), 4.2, t["label"], weight=400))
-        out.append(sd.text(cx + 1.2, cy + 5.9, tm_fit(val, cw - 2.4, 6.0), 6.0, t["label"], weight=600, num_cls=True))
-    out.append(f'<path d="M{sd.num(x)} {sd.num(y + th + rh)}H{sd.num(x + w)}" stroke="{ink}" stroke-width="0.18"/>')
+            out.append(f'<path d="M{sd.num(cx)} {sd.num(cy)}v{sd.num(rh)}" stroke="{ink}" stroke-width="{sd.num(0.18 * k)}"/>')
+        out.append(sd.text(cx + 1.2 * k, cy + 3.2 * k, cap.upper(), cap_pt, t["label"], weight=400))
+        out.append(sd.text(cx + 1.2 * k, cy + 7.2 * k, tm_fit(val, cols[c] - 1.8 * k, val_pt), val_pt, t["label"], weight=600, num_cls=True))
+    out.append(f'<path d="M{sd.num(x)} {sd.num(y + th + rh)}H{sd.num(x + w)}" stroke="{ink}" stroke-width="{sd.num(0.18 * k)}"/>')
     out.append("</g>")
     return "".join(out)
 

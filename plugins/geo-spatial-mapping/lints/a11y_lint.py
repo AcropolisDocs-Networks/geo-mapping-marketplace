@@ -113,6 +113,9 @@ def check_003(plan) -> list[dict]:
         # hold the status hues (the classical pack's categorical.0, .2 and .4 are its danger, success and warning) was a false BLOCK.
         if getattr(l, "palette_kind", None) == "categorical" and not str((l.spec.get("classification") or {}).get("method") or "").startswith("status"):
             continue
+        own = ((getattr(l, "spec", None) or {}).get("classification") or {}).get("colors") or []
+        if any(str(v).startswith("@brand.categorical.") for v in (own.values() if isinstance(own, dict) else own)):
+            continue                                       # the category colours were asked for by name; that a pack lends them its status hues says no status
         if l.role == "proportional" and not l.colors:
             continue                                       # 5.29.0 (first pass 5-43): one colour whose circles differ by size says no status
         blk = l.legend_block or {}

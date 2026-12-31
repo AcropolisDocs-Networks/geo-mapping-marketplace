@@ -196,6 +196,9 @@ def load_template(name) -> dict:
     if isinstance(name, str) and name.startswith("user.template."):
         return user_template(name)
     p = gc.plugin_root() / "templates" / f"{name}.yaml"
+    if not p.is_file() and str(name).endswith("-landscape"):   # arch-d is the landscape sheet: its portrait has a name, so the way up may be said of both
+        name = str(name)[:-len("-landscape")]
+        p = gc.plugin_root() / "templates" / f"{name}.yaml"
     if not p.is_file():
         raise LayoutError(f"template '{name}' does not exist; choose one of {', '.join(template_names())}, or custom:WIDTHxHEIGHT in mm")
     return check_template(gc.load_yaml(p), name)

@@ -2627,7 +2627,8 @@
                     "flow_ends",
                     "filter",
                     "group",
-                    "append"
+                    "append",
+                    "cell_sites"
                   ]
                 },
                 "layer": {

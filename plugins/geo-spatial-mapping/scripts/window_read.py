@@ -443,6 +443,7 @@ def main(argv=None) -> int:
     ap.add_argument("--layer", help="a source with several layers (USGS staged products): the one to read")
     ap.add_argument("--refresh", action="store_true")
     a = ap.parse_args(argv)
+    import geo_io
     try:
         import ref_library as rl
         e = next((x for x in rl.all_entries("all") if x.get("id") == a.entry), None)
@@ -452,7 +453,6 @@ def main(argv=None) -> int:
         if g is not None and a.where:
             rec["kept_where"] = int(len(g))
         if g is not None and a.out:
-            import geo_io
             geo_io.write(g, Path(a.out), None)
             rec["out"] = a.out
             lineage.note(a.out, [f"ref:{str(rec.get('entry') or '').removeprefix('ref:')}"] if rec.get("entry") else [], "window_read")      # what is made from it is credited to the source, not to a file's name
@@ -461,6 +461,9 @@ def main(argv=None) -> int:
     except WindowError as ex:
         print(f"window_read: {ex}", file=sys.stderr)
         return ex.code
+    except geo_io.GeoIOError as ex:                       # a condition that can't be read
+        print(f"window_read: {ex}", file=sys.stderr)
+        return gc.EXIT_USAGE
 
 
 if __name__ == "__main__":

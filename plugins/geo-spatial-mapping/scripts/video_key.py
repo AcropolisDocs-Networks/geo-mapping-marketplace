@@ -15,10 +15,12 @@ import io
 import re
 
 import limits
+import svg_draw as sd
 import video_text
+from legend import IMAGE_MM_PER_PX
 from display.key import reads_miles, smoothed_words  # noqa: F401 - reads_miles is the videos' too
 
-TITLE, SWATCH, RAMP, GRID, PICTURE, NOTE = "title", "swatch", "ramp", "grid", "picture", "note"
+TITLE, SWATCH, RAMP, GRID, PICTURE, NOTE, GAP = "title", "swatch", "ramp", "grid", "picture", "note", "gap"
 
 
 def rows_of(blocks: list[dict]) -> list[dict]:
@@ -45,13 +47,34 @@ def rows_of(blocks: list[dict]) -> list[dict]:
             break
         groups[big] = title, [rows[0], rows[-1]]
     out: list[dict] = []
-    left = most
+    left, headed = most, False
     for title, rows in groups:
         rows = [r for r in rows if r not in out][:left]
         if rows:
-            out += ([{"as": TITLE, "label": title}] if title and title != rows[0]["label"] else []) + rows
-            left -= len(rows)
+            heading = [{"as": TITLE, "label": title}] if title and title != rows[0]["label"] else []
+            if headed and not heading:
+                out.append({"as": GAP, "label": ""})         # a layer of one row under another's heading read as one of its classes
+            out += heading + rows
+            left, headed = left - len(rows), bool(heading)
     return out
+
+
+WATER_LOOKS_LIKE = limits.get("key_water_like_max")       # delta E: a colour of the key a reader could take the page's water for
+
+
+def with_water(rows: list[dict], tokens: dict, drawn: bool) -> list[dict]:
+    """The key with a row for the page's lakes and sea, when they are drawn and one of the key's own colours is near theirs: a lake among glaciers was
+    a pale blue patch like them, and nothing said which was which."""
+    import colorlib as cl
+    water = str(tokens.get("water") or "")
+    inks = {c for r in rows if r["as"] == SWATCH for c in re.findall(r'data-color="(#[0-9a-fA-F]{6})"', str(r.get("svg") or ""))}
+    if not drawn or not water.startswith("#") or not any(cl.delta_e(water, c) < WATER_LOOKS_LIKE for c in inks) or any("water" in r["label"].lower() for r in rows):
+        return rows
+    edge = tokens.get("legend_frame") or tokens.get("label")
+    px = IMAGE_MM_PER_PX
+    svg = sd.svg_doc(22 * px, 13 * px, f'<g transform="scale({px:.4f})"><rect x="0.5" y="0.5" width="21" height="12" fill="{water}" '
+                                                       f'stroke="{edge}" data-color="{water}"/></g>')      # as large as the page's own swatches
+    return [*rows, {"as": GAP, "label": ""}, {"as": SWATCH, "label": "Water", "svg": svg}]
 
 
 def density_rows(title: str, stops: list[str], ends: tuple[str, str] | None, metres: float, miles: bool = False) -> list[dict]:
@@ -110,6 +133,8 @@ def panel(rows: list[dict], tokens: dict, height: int, *, face: str, face_bold: 
         icon = max(icon, pic.width if pic is not None and r["as"] == SWATCH else 0)
 
     def room(r, pic) -> tuple[int, int]:
+        if r["as"] == GAP:
+            return 0, int(lh * 0.4)
         words = d.textlength(r["label"], font=fb if r["as"] == TITLE else f)
         if r["as"] == RAMP:
             return max(bar, int(d.textlength(r["low"], font=f) + d.textlength(r["high"], font=f)) + gap), lh * 2

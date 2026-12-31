@@ -1368,10 +1368,21 @@ def structure_measures(svg_text: str, pic: dict | None = None) -> tuple[dict, li
             sal = np.asarray(Image.fromarray(np.uint8(255 * pic["_sal"])).resize((w, h), Image.BILINEAR), dtype=np.float64) / 255
             out["M-02"]["attention_on_data"] = round(float(sal[dmask].sum() / (sal.sum() + 1e-12)), 3)
             out["M-02"]["attention_on_furniture"] = round(float(sal[fmask].sum() / (sal.sum() + 1e-12)), 3)
-        focus = _dilate(dmask, max(1, round(0.02 * w)))
+        fmask_basis = "data pixels"
+        import svg_groups as _sg
+        if _sg.has_supporting(svg_text):           # 5.32.3 (62-20): the focus is the layers drawn at full strength
+            prim = lab_of(_sg.variant(svg_text, {"context", "furniture"}, drop_supporting=True), MASK_DPI)
+            pm = _de(prim, blank) > 3
+            if pm.any():
+                dmask_f, fmask_basis = pm, "data pixels of the layers drawn at full strength"
+            else:
+                dmask_f = dmask
+        else:
+            dmask_f = dmask
+        focus = _dilate(dmask_f, max(1, round(0.02 * w)))
         px_share = round(float((fmask & focus).sum() / max(1, focus.sum())), 3)
         out["M-09"] = {"furniture_share_of_frame": round(float(fmask.mean()), 3), "furniture_over_data_pixels": px_share,
-                       "focus_covered_by_furniture": px_share, "focus_basis": "data pixels"}
+                       "focus_covered_by_furniture": px_share, "focus_basis": fmask_basis}
         if facts.get("fit"):                               # 5.15.0 (R6): one definition of the rule: the fit's, as the build measured it
             out["M-09"].update(focus_covered_by_furniture=round(facts["fit"]["cover_pct"] / 100, 3),
                                focus_basis=f"the build's fit ({facts['fit']['basis']})")
@@ -2968,7 +2979,9 @@ def gate_start(job_id: str, files: list[str | Path], n: int, card: dict | None =
     intent with no outcome is read as the build reads it."""
     out, fs = gate_output(files, card)
     if out is None:
-        raise EvalError("no finished picture to grade among: " + ", ".join(Path(f).name for f in files), "MAP-EVAL-005")
+        drafts = files and all("draft" in Path(f).stem for f in files)
+        raise EvalError(("only a draft to grade: build the finished output first (gmap.py build), then grade it: " if drafts else "no finished picture to grade among: ")
+                        + ", ".join(Path(f).name for f in files), "MAP-EVAL-005")
     rid = re.sub(r"[^a-z0-9-]+", "-", f"gate-{job_id}-{n}".lower())[:80]
     opts = {"mode": "gate", "passes": 1, "job": str(job_id), "gate_pass": int(n)}
     if isinstance(card, dict) and card:

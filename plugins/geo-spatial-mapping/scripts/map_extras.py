@@ -29,6 +29,7 @@ DIR_NAMES = {"ne": (1, -1), "nw": (-1, -1), "se": (1, 1), "sw": (-1, 1), "e": (1
 TABLE_MAX_ROWS = 12
 BAR_W_MM = 22.0
 LEADER_RINGS_MM = (5.0, 8.0, 12.0)
+BETWEEN = tuple((dx, dy / 2) for dy in (-1, 1) for dx in (1, -1))
 LINE_LABEL_MAX_TURN_DEG = 28.0    # a label along a line is dropped where consecutive letters would turn more than this
 LINE_LABEL_SPACING = 1.25         # a line must be this many times the label's length to carry it
 TIME_SENSITIVE = ("live", "monthly", "quarterly")
@@ -632,8 +633,9 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
     for c in cands:
         w = tm.width_mm(c.text, size_pt, weight)
         offers = []
-        for dist in LEADER_RINGS_MM:
-            for dx, dy in DIRECTIONS:
+        # the eight ways first; then the ways between them, where a line passes the corner of a neighbour's name ("Bilbao" beside "Santander")
+        for dist, ways in [(d, DIRECTIONS) for d in LEADER_RINGS_MM] + [(d, BETWEEN) for d in LEADER_RINGS_MM if modern]:
+            for dx, dy in ways:
                 cx, cy = c.x + dx * (dist + c.radius), c.y + dy * (dist + c.radius)
                 x0 = cx if dx > 0 else cx - w if dx < 0 else cx - w / 2
                 r = Rect(x0 - 0.3, cy - h * 0.55, x0 + w + 0.3, cy + h * 0.45)

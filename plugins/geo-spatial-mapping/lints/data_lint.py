@@ -168,6 +168,15 @@ REFERENCE_ID = re.compile(r"^(woe|gn|gns|geonames|fclass|ne|wof|wikidata|adm0|ad
 FOREIGN_PREFIX = re.compile(r"^(admin\d*|nearest|parent|to|from|country|state|county|region|province|district|hub|hosp|station)_", re.I)
 
 
+def one_row_a_sector(gdf, field) -> bool:
+    """Whether the rows that share an id are the sectors of one site: an azimuth column, and no id with one azimuth twice."""
+    az = next((c for c in gdf.columns if str(c).lower() in ("azimuth", "azimuth_deg", "bearing")), None)
+    if az is None or not gdf[az].notna().any():
+        return False
+    band = [c for c in gdf.columns if str(c).lower() in ("band", "tech", "technology", "carrier", "earfcn", "nrarfcn", "sector", "sector_id")]
+    return not gdf[gdf[field].notna()].duplicated([field, az, *band]).any()
+
+
 def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = None) -> list[dict]:
     """3.7.0 (B7): `foreign` names columns that hold another layer's key (a stop_id on restaurants): repeats there are by
     design, so they are not checked."""
@@ -198,6 +207,9 @@ def check_duplicates(gdf, id_field: str | None = None, foreign: set | None = Non
             # 5.24.3 (run day 12, i036.56): Natural Earth's and the gazetteers' cross-reference ids (woe_id, gn_id, FCLASS_ID, ne_id, wikidataid)
             # name another register's record and repeat by design; they warned on every reference map
             if d and not id_field and REFERENCE_ID.match(str(c)):
+                continue
+            # a site on several rows, one a sector: the site's id repeats and each row has an azimuth of its own (the telecom layout's own form)
+            if d and one_row_a_sector(gdf, c):
                 continue
             if d:
                 out.append(finding("MAP-DATA-005", "WARN", f"'{c}' has {d} duplicated value(s) across {len(gdf)} features", c))
@@ -516,7 +528,7 @@ def _span_deg(extent) -> float:
 
 # 5.21.1 (item 14): national datums realised on the ITRF, within about a metre of WGS84 at map scale; Japan's JGD2011 against WGS84 was read
 # as the 100 m ballpark of an unknown pair ("about 2.6 mm on this map", a WARN on every Mount Fuji map)
-ITRF_ALIGNED = ("japanese geodetic datum 2000", "japanese geodetic datum 2011", "geocentric datum of australia 2020", "sirgas",
+ITRF_ALIGNED = ("japanese geodetic datum 2000", "japanese geodetic datum 2011", "geocentric datum of australia 2020", "sirgas", "referencia geocentrico para las america",
                 "new zealand geodetic datum 2000", "china 2000", "china geodetic coordinate system 2000", "korean geodetic datum 2002",
                 "european terrestrial reference system 1989", "etrs89", "sweref99", "estonia 1997", "islands net", "posiciones geodesicas argentinas", "reseau geodesique francais 1993", "rgf93", "geocentric datum of australia 1994",
                 "hartebeesthoek94", "mexico itrf", "philippine reference system 1992")
@@ -576,7 +588,8 @@ def lint_crs(display_crs, *, map_type: str | None = None, extent=None, has_tiles
         page_mm = shift_m * float(map_width_mm or MAP_WIDTH_MM) / span_m if span_m else None
         # 5.29.0 (first pass 6-32, 15-22, 38-23, 55-68, 69-22): a shift nobody can see on the map is no finding
         if page_mm is None and shift_m > 2.0 or page_mm is not None and page_mm >= VISIBLE_SHIFT_MM:
-            out.append(finding("MAP-CRS-004", "WARN", "the layers and the map's projection stand on different datums (" + "; ".join(sorted(datums))
+            aligned = shift_m <= 1.0                         # frames that follow the ITRF: under a metre, said and no more
+            out.append(finding("MAP-CRS-004", "INFO" if aligned else "WARN", "the layers and the map's projection stand on different datums (" + "; ".join(sorted(datums))
                                + f") and no transform is declared; positions can shift by about {shift_m:g} m" + (f", about {page_mm:.2g} mm on this map" if page_mm is not None else ""), sorted(datums)))
     if not rationale:
         out.append(finding("MAP-CRS-005", "WARN", "crs.rationale is empty; the choice of projection is not recorded in the MapSpec"))
@@ -915,6 +928,10 @@ def round_trip(before, after, *, fmt: str, field_map: dict | None = None, geom_t
             # 5.21.6 (run day 8, item 22): GDAL reads ISO date text back as a date (GeoNames' modification_date in a GeoJSON); the same
             # dates are the same data, so a plain op on a library layer is not blocked for it
             out.append(finding("MAP-OUT-005", "INFO", f"{fmt}: '{c}' is ISO date text, read back as dates with the same values"))
+        elif kb != ka and before[c].isna().all() and after[w].isna().all():
+            # 5.32.3 (62-9): a column with no value at all (OpenCelliD's unit, created and updated from the cell API) has no
+            # type to keep; GeoJSON reads it back as text, the same nothing
+            out.append(finding("MAP-OUT-005", "INFO", f"{fmt}: '{c}' holds no value, read back as {ka}"))
         elif kb != ka and fmt not in LOOSE_TYPES and not (kb == "int" and ka == "float" and fmt == "geojson"):
             out.append(finding("MAP-OUT-005", "BLOCK", f"{fmt}: type of '{c}' changed from {kb} to {ka}"))
         elif kb in ("int", "float") and ka in ("int", "float", "text"):

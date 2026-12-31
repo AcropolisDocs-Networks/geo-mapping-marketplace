@@ -554,11 +554,14 @@ def place_panel(size, w: int, h: int, avoid, want: str = "auto", pad: int = 16, 
     w, h = min(w, max(8, fx1 - fx0 - 2 * pad)), min(h, max(8, fy1 - fy0 - 2 * pad))
     spots = {"top-left": (fx0 + pad, fy0 + pad), "top-right": (fx1 - w - pad, fy0 + pad), "bottom-left": (fx0 + pad, fy1 - h - pad),
              "bottom-right": (fx1 - w - pad, fy1 - h - pad), "left": (fx0 + pad, (fy0 + fy1 - h) // 2), "right": (fx1 - w - pad, (fy0 + fy1 - h) // 2)}
-    if want in spots:
-        return spots[want]
 
     def overlap(x, y):
         return sum(max(0, min(x + w, a[2]) - max(x, a[0])) * max(0, min(y + h, a[3]) - max(y, a[1])) for a in avoid or [])
+    if want in spots:                                     # the asked corner, a little up or down its own side where the scale bar, the logo or the key stands in it
+        x, y = spots[want]
+        ways = [y, *(int(a[1]) - h - pad // 2 for a in avoid or []), *(int(a[3]) + pad // 2 for a in avoid or [])]
+        clear = [v for v in ways if fy0 + pad <= v <= fy1 - h - pad and overlap(x, v) <= 0]
+        return x, min(clear, key=lambda v: abs(v - y), default=y)
 
     def moving(x, y):                                     # 5.25.16 (run 23, item 68): the changing cells the panel would cover (busy_ground)
         return cells_under(busy, x, y, w, h)

@@ -30,6 +30,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import classify as cf  # noqa: E402
+import limits  # noqa: E402
 import site_privacy as sp  # noqa: E402
 import table_join as tj  # noqa: E402
 import telecom_geo as tg  # noqa: E402
@@ -114,6 +115,31 @@ def base_spec(map_id: str, message: str, title: str, subtitle: str | None, opt: 
     return spec
 
 
+def settle_ground(spec: dict, opt: dict, out: Path, bbox, priv: dict | None) -> list[str]:
+    """What lies under the sites and how near the sheet comes to them. A file of streets is drawn quietly under everything; positions rounded to
+    100 m are not shown on a sheet of 500 m, where the rounding is all there is to see. -> the files copied beside the MapSpec."""
+    copied = []
+    if opt.get("streets"):
+        given = Path(str(opt["streets"]))
+        if not given.is_file():
+            raise PrepError(f"the file of streets '{given}' was not found")
+        dst = out / ("streets" + given.suffix.lower())
+        dst.write_bytes(given.read_bytes())
+        copied.append(str(dst))
+        spec["layers"].insert(0, {"id": "streets", "source": {"type": "file", "path": dst.name}, "role": "lines", "emphasis": "background",
+                                  "symbol": {"color": "@brand.neutral.3", "width": "0.5 mm"}, "legend": {"title": "Street"},
+                                  "provenance": provenance(opt.get("streets_source") or f"{given.name} (supplied)", opt.get("streets_license") or "unknown", opt.get("streets_date"))})
+    if priv and bbox:
+        import math
+        x0, y0, x1, y1 = (float(v) for v in bbox)
+        cx, cy = round((x0 + x1) / 2, 3), round((y0 + y1) / 2, 3)
+        half = limits.get("privacy_frame_steps") * float(priv["meters"]) / 2000.0                  # km each way of the middle
+        dy, dx = half / 110.57, half / (111.32 * max(0.05, math.cos(math.radians(cy))))
+        if y1 - y0 < 2 * dy and x1 - x0 < 2 * dx:
+            spec["extent"] = {"mode": "bbox", "bbox": [round(cx - dx, 4), round(cy - dy, 4), round(cx + dx, 4), round(cy + dy, 4)]}
+    return copied
+
+
 def provenance(source: str, license_: str, date: str | None = None, **kw) -> dict:
     return {"source": source, "license": license_, "retrieved_at": date or today(), **kw}
 
@@ -128,7 +154,11 @@ def pick_basemap(opt: dict, bbox) -> tuple[str, str | None]:
         km = max(abs(x1 - x0) * 111.32 * math.cos(math.radians((y0 + y1) / 2)), abs(y1 - y0) * 110.57, 1e-6)
         denom = km * 1e6 / 250.0                    # about 250 mm of map across a letter page
         if denom < 800_000:
-            return "none", f"no basemap: at about 1:{int(denom):,} the bundled boundaries are too generalized; prepare tiles with basemap-render or add a detailed boundary layer"
+            if opt.get("streets"):
+                return "none", None
+            return "none", (f"no basemap: at about 1:{int(denom):,} the bundled boundaries are too generalized. For streets under the sites give a file of them: "
+                            f"ref_fetch.py read ref.infrastructure.world.road.overture --bbox={x0 - 0.01:.3f},{y0 - 0.01:.3f},{x1 + 0.01:.3f},{y1 + 0.01:.3f} --out streets.gpkg, "
+                            "then --option streets=streets.gpkg (or prepare tiles with basemap-render)")
     return "bundled", None
 
 
@@ -137,7 +167,7 @@ class _Dumper(yaml.SafeDumper):
         return True
 
 
-DATUM_NOTE = "Positions are WGS84 (GPS) coordinates drawn on a NAD83 projection; the difference, about 1 m, is far below what this map can show."
+DATUM_NOTE = "Positions are WGS84 (GPS) coordinates; where the map's projection stands on another modern datum (NAD83, SIRGAS 2000, ETRS89) the two lie within about 2 m of each other."
 
 
 def write_spec(spec: dict, out: Path) -> Path:
@@ -238,8 +268,9 @@ def prepare_coverage(inp: dict, opt: dict, out: Path) -> dict:
         if priv:
             pts["privacy"] = priv
         spec["layers"].append(pts)
+    beside = settle_ground(spec, opt, out, (float(df["lon"].min()), float(df["lat"].min()), float(df["lon"].max()), float(df["lat"].max())), priv)
     p = write_spec(spec, out)
-    return {"spec": str(p), "findings": fs, "report": {**rep, "color_by": color_by, "wedges": bool(wedges), "sites": n_sites, "sectors": int(len(df))}, "files": [str(sites_csv)]}
+    return {"spec": str(p), "findings": fs, "report": {**rep, "color_by": color_by, "wedges": bool(wedges), "sites": n_sites, "sectors": int(len(df))}, "files": [str(sites_csv), *beside]}
 
 
 # ---------------------------------------------------------------------------------------------------------------- market-map
@@ -514,11 +545,12 @@ def prepare_program(inp: dict, opt: dict, out: Path) -> dict:
     spec["layers"].append(layer)
     if opt.get("labels", True) is not False and len(clean) <= int(opt.get("max_labels") or 40):
         spec["labels"] = [{"layer": "program", "field": "name", "halo": True}]
+    beside = settle_ground(spec, opt, out, bb, priv)
     p = write_spec(spec, out)
     summary = out / "program_summary.csv"
     clean.groupby("status", dropna=False).size().rename("locations").reset_index().to_csv(summary, index=False)
     return {"spec": str(p), "findings": fs, "report": {"locations": int(len(clean)), "counts": counts, "attention": worst, "name_column": name_c, "status_column": stat_c},
-            "files": [str(cleaned), str(summary)], "extras": [str(summary)]}
+            "files": [str(cleaned), str(summary), *beside], "extras": [str(summary)]}
 
 
 PREPARE = {"coverage": prepare_coverage, "market": prepare_market, "program": prepare_program}

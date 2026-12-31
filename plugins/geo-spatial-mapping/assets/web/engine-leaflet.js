@@ -738,6 +738,7 @@
       return out;
     }
     // where else a name may stand: a town's on the left of its dot, over it or under it, the largest town's further off as well; a country's a line or two up or down
+    var BARE_PX = 14;                     // so near a point of the map that has no name of its own, no town is named
     var NAME_SLACK = 0.05;                // zooms: a phone that opened at 5.997 left out every town that has its name from 6
     function sides(n, b, x, main) {
       if (n.props.kind === "place") {
@@ -745,6 +746,7 @@
         for (var k = 1.5; n === main && k < 4; k++) at.push(0, k * h, 0, -k * h, left, k * h, left, -k * h, left / 2, (k + 0.5) * h, left / 2, -(k + 0.5) * h);
         return at;
       }
+      if (n.props.msg) { var hh = b.bottom - b.top; return [0, 0, 0, hh, 0, -hh, 0, 2 * hh, 0, -2 * hh]; }     // 5.32.3 (62-22): a quarter the message names
       return n.props.kind === "country" ? [0, 0, 0, 16, 0, -16, 0, 30, 0, -30] : [0, 0];
     }
     function thinLabels() {
@@ -815,6 +817,7 @@
         var ink = x === 0 ? n.props.onr : x === n.left ? n.props.onl : 0;
         n.box.classList.toggle("gm-name-on", ink === 1); n.box.classList.toggle("gm-name-on2", ink === 2);
       }
+      var bare = [];                                        // the map's own points left without their name at this zoom: a town's name beside one is read as its name
       Object.keys(labelled).forEach(function (lid) {
         var all = labelled[lid].filter(function (l) { return l.getLatLng && map.hasLayer(l); });
         var pts = all.length > 1 && all.length <= 400 ? all.map(function (l) { return map.latLngToContainerPoint(l.getLatLng()); }) : null;
@@ -830,6 +833,9 @@
           var stands = lyr.getLatLng ? lyr.getLatLng() : (tt && tt.getLatLng && tt.getLatLng()) || lyr.getBounds().getCenter();
           var g = lyr.feature && lyr.feature.geometry, area = g && g.type.indexOf("Polygon") >= 0 ? g : null;
           consider(el, null, stands, z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null, area);
+          if (pts && el && el.classList.contains("gm-hidden") && lyr.getLatLng && map.hasLayer(lyr) && z >= (cfg.labelZoom || 0)) {
+            var at0 = map.latLngToContainerPoint(stands); bare.push({ left: at0.x - BARE_PX, right: at0.x + BARE_PX, top: at0.y - BARE_PX, bottom: at0.y + BARE_PX });
+          }
           // 5.25.15 (run 22, item 64): 'Loch' of Lochnagar at a phone's edge: a feature's name is shown whole or not at all, as a place's is
         });
       });
@@ -844,15 +850,20 @@
           if (!el || n.fit) { consider(el, n.text, n.ll, show, true); return; }
           if (!show) { el.classList.add("gm-hidden"); return; }
           el.classList.remove("gm-hidden"); own = null;
-          var b = boxOf(n.text, n.ll, view), at = b ? sides(n, b, map.latLngToContainerPoint(n.ll).x, main) : [], done = false;
+          var b = boxOf(n.text, n.ll, view), at = b ? sides(n, b, map.latLngToContainerPoint(n.ll).x, main) : [], done = false, far = false;
+          if (n.props.kind === "place") {                   // its dot under a name of the data: a stray mark in another's word ("Los Angeles" set higher, its dot in "Crypto.com Arena")
+            var c = map.latLngToContainerPoint(n.ll), spot = { left: c.x - 5, right: c.x + 5, top: c.y - 5, bottom: c.y + 5 };
+            far = taken.some(function (t) { return t.el && overlaps(spot, t); });
+            if (far && !n.props.must && !n.props.given) { el.classList.add("gm-hidden"); return; }
+          }
           for (var i = 0; i < at.length && !done; i += 2) {
             var q = { left: b.left + at[i] - 2, top: b.top + at[i + 1] - 2, right: b.right + at[i] + 2, bottom: b.bottom + at[i + 1] + 2 };
             if (q.left < -2 || q.top < -2 || q.right > size.x + 2 || q.bottom > size.y + 2) continue;
             var hit = function (t) { return overlaps(q, t); };
-            if (taken.some(hit)) continue;
+            if (taken.some(hit) || (n.props.kind === "place" && bare.some(hit))) continue;
             var on = marks.concat(mains.filter(function (m) { return m.n !== n; })).filter(hit).length;
             if (on) { if (!own || on < own.on) own = { n: n, el: el, x: at[i], y: at[i + 1], q: q, on: on }; continue; }
-            aside(n, at[i], at[i + 1]);
+            aside(n, at[i], at[i + 1]); far = far || i >= 8;
             taken.push(q); done = some = true;
           }
           if (!done && n.props.given && b) {          // a name the person asked for: where it covers the fewest of the data's own names, which wait for a closer view
@@ -869,10 +880,13 @@
               taken.push(least.q); done = some = true;
             }
           }
-          if (!done && n.props.must && own) {       // the city the page is about, and a capital, is named among its stations, where it covers the fewest
+          // the city the page is about, and a capital, is named among its stations, where it covers the fewest; so is a quarter the message names
+          // (5.32.3, 62-22: Eastleigh stands among hundreds of Nairobi's site dots and the page left it out)
+          if (!done && (n.props.must || n.props.msg) && own) {
             aside(n, own.x, own.y);
             taken.push(own.q); done = some = true;
           }
+          n.box.classList.toggle("gm-name-far", far);
           if (!crowded) crowded = own;
           if (!done) el.classList.add("gm-hidden");
         });

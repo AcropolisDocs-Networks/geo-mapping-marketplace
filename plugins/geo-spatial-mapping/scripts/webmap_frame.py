@@ -822,9 +822,12 @@ FRAME_CSS = """
   #gm-credits{max-width:80%}
   .gm-tl{display:none}
   #gm-root[data-sheet=peek] .gm-minikey{display:block}
+  #gm-root[data-sheet=peek]:has(.maplibregl-popup,.leaflet-popup) .gm-minikey{display:none}
 }
-.gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:792;max-width:62%;padding:6px 8px;border-radius:6px;background:@@panel@@;
-  box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;pointer-events:none}
+.gm-minikey{display:none;position:absolute;left:8px;top:8px;z-index:792;max-width:62%;padding:6px 20px 6px 8px;border-radius:6px;background:@@panel@@;
+  box-shadow:0 1px 4px @@frame@@;font-size:11px;line-height:1.25;color:@@label@@;cursor:pointer}
+.gm-minikey::after{content:"\\2013";position:absolute;right:7px;top:3px;font-weight:600;opacity:.7}.gm-minikey.gm-folded{min-width:44px;min-height:32px}
+.gm-minikey.gm-folded>*{display:none!important}.gm-minikey.gm-folded::before{content:"Key";font-weight:600;line-height:32px}.gm-minikey.gm-folded::after{content:"+";top:11px}
 .gm-minikey ul{list-style:none;margin:0;padding:0}#gm-root .gm-minikey.gm-empty,.gm-minikey [hidden]{display:none}.gm-minikey li{display:flex;align-items:center;gap:6px;margin:2px 0}
 .gm-totals{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid @@line@@}
 .gm-tot{display:flex;flex-direction:column;min-width:0}.gm-tot-n{font-size:22px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}

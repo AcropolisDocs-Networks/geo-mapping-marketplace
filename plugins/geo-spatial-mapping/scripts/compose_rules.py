@@ -355,6 +355,30 @@ def meridian_wish(text: str) -> float | None:
     return lon if -180 <= lon <= 360 else None
 
 
+# 5.33.0 (86-7): "at Arch D, 300 dpi, with crop marks, bleed and PDF/A" set the sheet, and the picture was made at the sheet's own 150 dpi
+_DPI = re.compile(r"\b(\d{2,4})\s*-?\s*(?:dpi|ppi|dots per inch)\b", re.I)
+_BLEED_MM = re.compile(r"\b(\d{1,2}(?:\.\d+)?)\s*mm\s+(?:of\s+)?bleed\b|\bbleed\s+(?:of\s+)?(\d{1,2}(?:\.\d+)?)\s*mm\b", re.I)
+_NOT = re.compile(r"\b(?:no|without)\s+(?:a\s+|any\s+)?(?P<what>bleed|crop marks)\b", re.I)
+
+
+def print_wish(text: str) -> dict:
+    """The export settings a text asks for: {dpi, bleed_mm, crop_marks, pdfa}, only those it names."""
+    t = str(text or "")
+    out: dict = {}
+    if (m := _DPI.search(t)) and 72 <= int(m[1]) <= 1200:
+        out["dpi"] = int(m[1])
+    refused = {m["what"].lower() for m in _NOT.finditer(t)}
+    if m := _BLEED_MM.search(t):
+        out["bleed_mm"] = float(m[1] or m[2])
+    elif re.search(r"\bbleed\b", t, re.I) and "bleed" not in refused:
+        out["bleed_mm"] = limits.get("bleed_usual")
+    if re.search(r"\bcrop[- ]?marks?\b", t, re.I) and "crop marks" not in refused:
+        out["crop_marks"] = True
+    if re.search(r"\bpdf\s?/\s?a\b", t, re.I):
+        out["pdfa"] = True
+    return out
+
+
 # 5.27.0 (first pass 67-26): one set of areas hands over to a finer one as the reader zooms in
 _FINER = re.compile(r"\b(?:finer|smaller|more detailed|detailed)\b[^.;]{0,50}\bzoom|\bzoom(?:s|ed|ing)?(?:\s+in)?\b[^.;]{0,50}\b(?:finer|smaller|more detailed)\b", re.I)
 

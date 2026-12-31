@@ -221,6 +221,8 @@ def known_sheet(name: str | None) -> str | None:
     word = str(name).strip().lower()
     if word in have or word in WAYS or not have:
         return word
+    if word.endswith("-landscape") and word[:-len("-landscape")] in have:
+        return word[:-len("-landscape")]                   # arch-d-landscape: arch-d is that sheet
     hit = sorted((t for t in have if word in t.split("-")), key=lambda t: ("landscape" not in t, t))
     if not hit:
         raise gc.JobError(f"no template '{name}'; the templates are {', '.join(have)}")

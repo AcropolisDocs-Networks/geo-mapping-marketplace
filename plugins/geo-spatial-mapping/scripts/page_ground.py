@@ -89,6 +89,22 @@ def detail_zoom(plan) -> int:
     return int((getattr(plan, "_web_bundled", None) or {}).get("detail_zoom") or MAX_ZOOM)
 
 
+def dry_from(collections: dict) -> float | None:
+    """The zoom from which what lies past the page's own ground is land too, or None: a window of an inland city is land to its every edge, and a tilted
+    view showed the sea beyond the last street. Nearer out the world's coasts are on the page, and the sea keeps its colour."""
+    import shapely
+    from shapely.geometry import shape
+    parts = [shape(f_["geometry"]) for f_ in (collections.get("base-countries") or {}).get("features") or [] if f_.get("geometry")]
+    parts = [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
+    if not parts:
+        return None
+    ground = shapely.union_all(parts, grid_size=1e-6)
+    x0, y0, x1, y1 = gk.box_of(ground)
+    if (x1 - x0) >= 180 or ground.area < limits.get("window_all_land_min") * (x1 - x0) * (y1 - y0):
+        return None
+    return round(math.log2(360 / max(x1 - x0, 1e-6)), 2)
+
+
 def shore_needed(t: dict) -> bool:
     """Whether the page's land and water are too close in lightness to tell apart without a shore line (the brand's off-white land and
     pale lavender water are 0.066 apart: readers saw 'pale fills' and no coast)."""

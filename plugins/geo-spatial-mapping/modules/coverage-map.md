@@ -15,8 +15,8 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/pipelines.py" plan coverage-map --sites SITES.csv --option out=./maps [--option color_by=band|tech|site_type] [--option privacy_m=500] [--option privacy_method=precision|jitter] [--option radius_m=1500] [--option title="..."] [--option formats=pdf,png,svg]
-python3 "$GMAP_ROOT/scripts/pipelines.py" run  coverage-map --sites SITES.csv --option out=./maps [--option color_by=band|tech|site_type] [--option privacy_m=500] [--option privacy_method=precision|jitter] [--option radius_m=1500] [--option title="..."] [--option formats=pdf,png,svg] --confirm TOKEN
+python3 "$GMAP_ROOT/scripts/pipelines.py" plan coverage-map --sites SITES.csv --option out=./maps [--option color_by=band|tech|site_type] [--option privacy_m=500] [--option privacy_method=precision|jitter] [--option radius_m=1500] [--option streets=FILE] [--option title="..."] [--option formats=pdf,png,svg]
+python3 "$GMAP_ROOT/scripts/pipelines.py" run  coverage-map --sites SITES.csv --option out=./maps [--option color_by=band|tech|site_type] [--option privacy_m=500] [--option privacy_method=precision|jitter] [--option radius_m=1500] [--option streets=FILE] [--option title="..."] [--option formats=pdf,png,svg] --confirm TOKEN
 ```
 
 ## Flow
@@ -32,6 +32,8 @@ The package also holds `mapspec.yaml` (the generated MapSpec, editable and re-bu
 
 - Read `telecom-geo` first. Wedges show direction, not coverage; never use the word coverage for them (MAP-TEL-020).
 - A client site list is confidential by default. For an external audience give `privacy_m` (500 or more); without it the build warns (MAP-TEL-002). Ask the person which they want; never choose a smaller number to make the map look precise.
+- `streets=FILE` (with `streets_source` and `streets_license`) lays streets under a map of a few blocks, where the bundled ground is blank. A map with
+  `privacy_m` is framed wide enough that the rounding is not all there is to see, and its key says that positions are not exact.
 - `coverage=FILE` adds a polygon layer of availability. FCC National Broadband Map data is "reported availability" (MAP-TEL-003).
 - True coordinates are not in the map, the methods note or the package. `data_package=true` with a confidential layer needs `include_confidential=true`, which only the person sets.
 - This pipeline draws footprints and stops there. Anything measured from them, the site spacing and density, best-server cells, where the

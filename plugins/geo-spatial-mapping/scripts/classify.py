@@ -483,6 +483,9 @@ def classify_numeric(values, method: str = "quantile", classes: int = 5, manual_
         d = max(_decimals_needed(edges), min(d, data_d))
     if fmt.decimals is None and method != "manual" and d > 0 and max(abs(float(e)) for e in edges) >= 1000 and _decimals_needed(edges) == 0:
         d = 0                                # 5.24.2 (run 10, item 30.7): thousands are not shown to the hundredth ("80,011.01 per km²")
+    if method == "manual" and not top_single:            # an end nobody gave is the data's own, written so that it holds it: "75–95" closed under a 95.4
+        step = 10.0 ** d
+        edges[0], edges[-1] = (min(edges[0], round(math.floor(edges[0] * step + 1e-9) / step, d)), max(edges[-1], round(math.ceil(edges[-1] * step - 1e-9) / step, d)))
     # Snap the interior edges to the shown precision so a label states exactly which values it holds.
     # Whole-number data: ceil keeps every value in the class it was already in.
     if method == "discrete" and not res.integer_data and fmt.decimals is None:

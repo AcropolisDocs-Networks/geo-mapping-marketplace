@@ -1083,3 +1083,17 @@ def see_through_apart(plan, l, sym: dict) -> None:
         return
     sym["opacity"] = o
     plan.notes.append(f"layer '{l.id}': opacity {op:g} over the land read as the water's colour; drawn at {o:g} so the areas stand apart from the water")
+
+
+def palette_colors(ly: dict) -> None:
+    """`palette.colors` is where a person writes the colours of a layer's classes; the drawing reads `classification.colors`. The first passed `set` and changed nothing on
+    the map, so it is moved to the second where that has none of its own."""
+    p, c = ly.get("palette"), ly.get("classification")
+    if not isinstance(p, dict) or not p.get("colors") or not isinstance(c, dict) or c.get("colors"):
+        return
+    ly["classification"] = {**c, "colors": p["colors"]}
+    rest = {k: v for k, v in p.items() if k != "colors"}
+    if rest:
+        ly["palette"] = rest
+    else:
+        ly.pop("palette")

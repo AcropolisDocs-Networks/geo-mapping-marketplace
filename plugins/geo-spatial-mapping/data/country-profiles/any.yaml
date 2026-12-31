@@ -2,6 +2,10 @@
 # census are known well enough to be written down.
 schema: country-profile/1
 iso3: any
+# the part a map of the whole country is framed on, for a country without a file of its own whose far part is too large and too near to be left out by rule
+frames:
+  NOR: {box: [4.0, 57.7, 31.6, 71.4], says: mainland Norway, outside: {Svalbard: [17.0, 78.6], Jan Mayen: [-8.5, 71.0]}}
+  ECU: {box: [-81.3, -5.1, -75.1, 1.6], says: mainland Ecuador, outside: {the Galápagos Islands: [-90.8, -0.5]}}
 levels:
 - {level: admin1, name: first-level area, words: [province, state, region, department, district, governorate, prefecture, canton, first-level area, admin area], boundary: bundled}
 - {level: admin2, name: second-level area, words: [district, county, commune, municipality, second-level area], boundary: ref.boundary.world.country.geoboundaries}

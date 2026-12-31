@@ -68,7 +68,7 @@ python3 "$GMAP_ROOT/scripts/classify.py" palette --spec map.yaml --kind sequenti
 - Pick label text over a fill with `text_on(fill, dark, light)`, using the brand's `label` and `background` tokens.
 - Null values are "No data", drawn in the brand's `no_data` color, never as the lowest class.
 - **Single-symbol layers use the whole palette.** Each line, point or polygon layer without classes takes its own palette color
-  (`categorical.0`-`.7`, `accent`, `status.*`); a line or point layer that names no color gets the next one no other layer shows. Page and text tokens
+  (`categorical.0`-`.7`, fewer in some style packs, `accent`, `status.*`); a line or point layer that names no color gets the next one no other layer shows. Page and text tokens
   (`label`, `background`, `land`, `water`, `frame`, `legend_bg`, `legend_frame`, `no_data`) are never data colors (MAP-CART-015). Highlight a
   subset (lines inside an area, sites at risk) with a distinct palette color, not white or black.
 - Light (`print` tokens) is the default theme; dark (`screen` tokens) only when asked. The dark tokens keep land, water and frames apart on a

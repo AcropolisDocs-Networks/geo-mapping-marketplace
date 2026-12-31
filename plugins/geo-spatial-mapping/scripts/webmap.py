@@ -49,6 +49,7 @@ import page_shapes  # noqa: E402
 import policy as _policy  # noqa: E402
 import provenance  # noqa: E402
 import reader_words  # noqa: E402
+import told_names as tn  # noqa: E402
 import rules  # noqa: E402
 import tile_registry as tr  # noqa: E402
 import svg_draw  # noqa: E402
@@ -57,7 +58,7 @@ import webmap_key as wk  # noqa: E402
 import webmap_leaflet2 as wl2  # noqa: E402
 from display import frame as framing  # noqa: E402
 from display import key as mapkey  # noqa: E402
-from display import find, order, symbols  # noqa: E402
+from display import area_said, find, order, picture_ground, symbols  # noqa: E402
 
 LEAFLET_VERSION = "1.9.4"
 MARKERCLUSTER_VERSION = "2.0.0"   # 5.20.0 (decided 2026-12-01): Leaflet.markercluster on Leaflet 1.9.4 pages (vendor/markercluster)
@@ -571,19 +572,7 @@ def data_label_points(plan) -> list:
 
 def _data_label_places(plan) -> list:
     """(name key, a point of the feature, its shape when it is an area)."""
-    import map_render as mr
-    out = []
-    for lb in plan.spec.get("labels") or []:
-        l = next((x for x in plan.layers if x.id == lb.get("layer")), None)
-        fld = lb.get("field")
-        if l is None or not fld or fld not in l.gdf.columns or not len(l.gdf):
-            continue
-        g = to_wgs84(cartogram.page_circles(l.gdf, l.spec)[mp.label_rows(lb, l.gdf, l.id)])
-        pts = g.geometry.representative_point()
-        for v, p, shp in zip(g[fld].tolist(), pts, g.geometry):
-            if v is not None and v == v and p is not None and not p.is_empty:
-                out.append((mr.name_key(v), p, shp if shp.geom_type in ("Polygon", "MultiPolygon") else None))
-    return out
+    return area_said.places(plan)
 
 
 def _said_by_data(places: list, name: str, x: float, y: float) -> bool:
@@ -596,10 +585,7 @@ def _said_by_data(places: list, name: str, x: float, y: float) -> bool:
 
 
 def named_by_its_area(places: list, key: str, pt) -> bool:
-    """5.25.15 (run 22, item 66): a town inside a labelled area of its own name is said by that label. Mesa's dot lay further than
-    SAME_NAME_DEG from the point of the Mesa district, so the page read Mesa twice."""
-    import map_render as mr
-    return any(shp is not None and mr.says_place(k, key) and shp.intersects(pt) for k, _p, shp in places)
+    return area_said.by_its_area(places, key, pt)
 
 
 def _hood_names(plan, win, fit: int, max_zoom: int, feats: list, feat) -> dict:
@@ -623,18 +609,19 @@ def _hood_names(plan, win, fit: int, max_zoom: int, feats: list, feat) -> dict:
         return {"hoods_note": "no neighbourhood names are kept for this window (ground_detail.py prepare --spec reads them)"}
     import geopandas as gpd
     g = gpd.read_parquet(kept)
-    g = g[g["subtype"].isin(("macrohood", "neighborhood"))]
+    g = tn.order_hoods(g[g["subtype"].isin(("macrohood", "neighborhood"))])     # 5.32.3 (62-28): districts first, the shortest name first
     have = {mr_.name_key(f["properties"]["name"]) for f in feats if f["properties"]["kind"] == "place"}
     n = 0
     import page_names
     held = page_names.data_about(plan, [(pt.x, pt.y) if pt is not None and not pt.is_empty else None for pt in g.geometry], win)
+    told = tn.message_hoods(plan, plan.spec.get("names") or {})     # 5.32.3 (62-22): the quarters the message names, as on the sheet
     for nm, sub, pt, k in zip(g["name"], g["subtype"], g.geometry, held, strict=True):
         if pt is None or pt.is_empty or not (win[0] <= pt.x <= win[2] and win[1] <= pt.y <= win[3]):
             continue
-        if mr_.name_key(str(nm)) in have:
-            continue                                   # a town of the same name is already said
+        if mr_.name_key(str(nm)) in have or tn.seen(have, mr_.hood_stem(str(nm))):
+            continue                                   # a town of the same name is already said (5.32.3, 62-28: or this quarter, "Kibera,DC" beside "Kibera")
         mz = min(max_zoom, fit + (0 if sub == "macrohood" else 1) + (k == 0))     # the print names both at its scale; the opening view names the districts
-        feats.append(feat(pt.x, pt.y, str(nm), "hood", mz, (10.0 if sub == "macrohood" else 1.0) * (1 + (k or 0)), "hood"))
+        feats.append(tn.web_told(feat(pt.x, pt.y, str(nm), "hood", mz, (10.0 if sub == "macrohood" else 1.0) * (1 + (k or 0)), "hood"), told, mr_.hood_stem(str(nm)), fit, max_zoom))
         n += 1
     return {"hoods": n, **({"hoods_entry": mp.library_entry(hoods.ENTRY)} if n else {})}
 
@@ -767,7 +754,7 @@ def names_collection(plan, bbox, fit: int, max_zoom: int) -> tuple[dict, dict]:
                 f["properties"].update({"own": 1} if c["own"] else {"wide": 1} if wide else {})
                 col["features"].append(f)
                 stats["countries"] = stats.get("countries", 0) + 1
-            col["features"], left = dn.page_names(plan, col["features"], bbox, fit, about, data_label_points(plan), [g for _k, _p, g in _data_label_places(plan) if g is not None])
+            col["features"], left = dn.page_names(plan, col["features"], bbox, fit, about, data_label_points(plan), [g for k_, _p, g in _data_label_places(plan) if g is not None and area_said.names_a_place(k_)])
             if left:
                 stats["left_out"] = left
         if cfg.get("exclude"):                       # 5.25.17 (run 24, item 70): a town left out by name came back from GeoNames; every kind is asked
@@ -1687,11 +1674,12 @@ def page_units(spec_in: dict, wgs, plan=None) -> dict:
         try:
             import scalebar as sb
             reg = list(plan.region.countries) if plan is not None and getattr(plan, "region", None) is not None else None
-            tok = sb.REGION_COUNTRIES.set(reg)
+            tok, tok_w = sb.REGION_COUNTRIES.set(reg), sb.WORDS_UNITS.set(sb.words_units(spec_in))
             try:
                 unit, _why, mixed = sb.units_auto("EPSG:4326", tuple(float(v) for v in wgs))
             finally:
                 sb.REGION_COUNTRIES.reset(tok)
+                sb.WORDS_UNITS.reset(tok_w)
             if reg and mixed:
                 second = "km" if unit == "mi" else "mi"
         except Exception:  # noqa: BLE001 - a place that cannot be read is in kilometres, as on print
@@ -1827,6 +1815,7 @@ body{overflow:hidden}
 .gm-name{position:absolute;white-space:nowrap;font-family:Inter,system-ui,sans-serif;font-size:11px;line-height:1;color:@@label@@;pointer-events:none;
   text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@,0 0 4px @@land@@}
 .gm-name-dot{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:@@label@@;box-shadow:0 0 0 1px @@land@@}
+.gm-name-far .gm-name-dot{visibility:hidden}  /* its name stands away from it, or another's name lies on it */
 .gm-name-out .gm-name-dot{background:@@admin_label@@}
 .gm-name-capital .gm-name-dot{left:-3.5px;top:-3.5px;width:5px;height:5px;background:@@legend_bg@@;border:1.5px solid @@label@@}
 .gm-name-text{position:absolute;left:6px;top:-6px}
@@ -1841,8 +1830,9 @@ body{overflow:hidden}
 .gm-name-country .gm-name-text{left:auto;top:auto;transform:translate(-50%,-50%);color:@@admin_label@@;font-weight:600;font-size:12px;letter-spacing:.14em}
 .gm-name-chapter .gm-name-text{left:auto;top:auto;transform:translate(-50%,-50%);font-weight:700;font-size:13px}
 .gm-name-beside .gm-name-text{transform:translate(8px,-50%)}
-.gm-name-on .gm-name-text{color:@@label@@}
 .gm-name-out .gm-name-text{color:@@admin_label@@;font-weight:400}
+.gm-name-on .gm-name-text{color:@@label@@}  /* after the quiet ink: over a dark picture that ink is lost */
+.gm-name-on .gm-name-dot,.gm-name-on2 .gm-name-dot{background:@@label@@}
 .gm-name-admin.gm-name-out .gm-name-text{opacity:.7}
 .gm-name-on2 .gm-name-text{color:@@background@@;text-shadow:0 0 2px @@label@@,0 0 2px @@label@@,0 0 3px @@label@@,0 0 3px @@label@@}
 .gm-faded .gm-name-on2 .gm-name-text{color:@@label@@;text-shadow:0 0 2px @@land@@,0 0 2px @@land@@,0 0 3px @@land@@,0 0 3px @@land@@}
@@ -2477,7 +2467,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     if names_on:
         collections[NAMES_ID] = names_on_fills(names_col, [collections.get(l.id) for l in plan.layers if l.kind == "polygon"],
                                                mr.admin_label_color(plan.tokens)[0], plan.tokens, water=mr.water_label_color(plan.tokens),
-                                               strengths={i: fill_strength(defs, l.id) for i, l in enumerate(x for x in plan.layers if x.kind == "polygon")}, fit=fit)
+                                               strengths={i: fill_strength(defs, l.id) for i, l in enumerate(x for x in plan.layers if x.kind == "polygon")}, fit=fit, pictures=picture_ground.of(plan))
         notes.append(f"{names_stats['places']} place names, {names_stats['water']} water names, {names_stats['admin']} admin names on the page, shown by zoom"
                      + (f" (capped at {names_stats['capped']})" if names_stats.get("capped") else ""))
     named_by = [names_stats.pop(k, None) for k in ("towns_entry", "hoods_entry")]
@@ -2708,7 +2698,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
                     col_, fl["field"], next((x.value_field for x in plan.layers if x.id == fl["layer"] and isinstance(x.value_field, str)), None)), t, opacity=fill_strength(defs, fl["layer"]))
         st = wml.style(t=t, bdefs=bdefs, base_defs=[b for b in base_defs if b["mode"] != "bundled"],
                        defs=defs, tiles=tiles, label_fields={fl["layer"]: fl["field"] for fl in feature_labels}, clusters=clusters, names_on=names_on, label_zoom=label_zoom,
-                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=page_ground.detail_zoom(plan))
+                       admin_color=mr.admin_label_color(t)[0], water_color=mr.water_label_color(t, quiet=True), detail_zoom=page_ground.detail_zoom(plan), dry_from=page_ground.dry_from(collections))
         for b in base_defs:                          # a basemap file is read through the same in-memory PMTiles source as the layers
             if b["mode"] == "vector-file":
                 fpath = Path(b["file"])
@@ -2802,11 +2792,12 @@ NAME_LETTER_PX = limits.get("page_name_letter_px")     # a letter of a page's na
 NAME_SPOTS = limits.get("page_name_spots")             # the points along a name where the ground under it is read
 
 
-def names_on_fills(names: dict, cols: list, muted: str, t: dict, *, water: str | None = None, strengths: dict | None = None, fit: float | None = None) -> dict:
+def names_on_fills(names: dict, cols: list, muted: str, t: dict, *, water: str | None = None, strengths: dict | None = None, fit: float | None = None, pictures: list | None = None) -> dict:
     """The ink of each of the page's names on the area under it, as on the sheet (display.names.ink): `on` 1, the label ink where the name's
     own is lost (a state's grey on the darker classes); `on` 2, light on a dark halo where the label ink itself is (5.29.0: a town's name on
     the darkest drive-time band), read along the name as it stands at the opening zoom `fit`: what most of it lies on decides ("San Francisco"
-    had a dark halo over the sea and pale counties). `cols`: the area layers' collections, with how strongly each is drawn (`strengths`: by position)."""
+    had a dark halo over the sea and pale counties). `cols`: the area layers' collections, with how strongly each is drawn (`strengths`: by position);
+    `pictures`: the rasters under them."""
     import colorlib
     from display import names as dn
     from shapely.geometry import Point, shape
@@ -2815,19 +2806,21 @@ def names_on_fills(names: dict, cols: list, muted: str, t: dict, *, water: str |
     under = [(shape(f["geometry"]), colorlib.drawn_fill(f["properties"]["_c"], (strengths or {}).get(i, 1.0), t["land"])) for i, c in enumerate(cols)
              for f in (c or {}).get("features") or [] if str((f.get("properties") or {}).get("_c") or "").startswith("#")
              and "Polygon" in str((f.get("geometry") or {}).get("type"))]
-    if not feats or not under:
+    if not feats or not (under or pictures):
         return names
     tree = STRtree([g for g, _c in under])
 
     def along(x0: float, y: float, w: float, own: str) -> str:
         inks = []
         for k in range(NAME_SPOTS if w else 1):
-            hit = tree.query(Point(x0 + w * k / (NAME_SPOTS - 1), y), predicate="intersects")
-            inks.append(dn.ink(under[int(max(hit))][1], own, t)[0] if len(hit) else own)
+            at = Point(x0 + w * k / (NAME_SPOTS - 1), y)
+            hit = tree.query(at, predicate="intersects")
+            ground = under[int(max(hit))][1] if len(hit) else picture_ground.darker(pictures or [], at.x, at.y, own, t["land"])
+            inks.append(dn.ink(ground, own, t)[0] if ground else own)
         got = max(dict.fromkeys(inks), key=inks.count)
         return inks[0] if got == own and got != t["label"] else got                                 # a quiet grey is lost sooner than the label ink
     for f in feats:
-        own = {"admin": muted, "country": muted, "water": water or t["label"]}.get(f["properties"].get("tier"), t["label"])
+        own = {"admin": muted, "country": muted, "water": water or t["label"]}.get(f["properties"].get("tier"), muted if f["properties"].get("out") else t["label"])
         x, y = f["geometry"]["coordinates"][:2]
         w = 0.0 if fit is None else len(str(f["properties"].get("name") or "")) * NAME_LETTER_PX * 360.0 / (256.0 * 2.0 ** float(fit))
         # a town's name begins at its dot, to the right or, where that is taken, to the left; another stands round its point

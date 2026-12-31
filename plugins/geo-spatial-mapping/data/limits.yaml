@@ -2355,6 +2355,20 @@ limits:
     rule: MAP-INV-501
     read_by: [display.figure_place.KEY_CLEAR]
 
+  name_ground_reach_px:
+    says: How many pixels of a picture round a letter of a name are read for the colour the name stands on.
+    unit: px
+    side: max
+    value: 2
+    read_by: [display.picture_ground.REACH_PX]
+
+  name_halo_over_dots:
+    says: How much wider the halo of an area's name is where the name had to lie over small symbols, so their parts between the letters are taken out.
+    unit: ratio
+    side: min
+    value: 1.9
+    read_by: [map_render.DOTS_HALO]
+
   name_halo_wide:
     says: How much wider the halo of a name is that lies half on dark areas and half on open land.
     unit: ratio
@@ -2576,6 +2590,116 @@ limits:
     value: 4
     read_by: [display.names.SAID_NAME_LETTERS]
 
+  one_tone_overlap_min:
+    says: The share of a see-through class's ground that its areas cover twice from which its fill is drawn as one piece, in the tone of the key.
+    unit: share
+    side: min
+    value: 0.002
+
+  layer_samples_max:
+    says: The features of a layer that are asked, evenly spaced, for what share of it lies on land; of more the rest add time and no answer.
+    unit: count
+    side: max
+    value: 4000
+    read_by: [geom.SAMPLED]
+
+  long_coast_points:
+    says: The points of a piece of land from which its overlap with the coast already drawn is measured by samples.
+    unit: count
+    side: min
+    value: 2000
+    read_by: [ground_clean.LONG_COAST]
+
+  title_block_pt:
+    says: The title of a drawing block on a letter sheet; on a larger sheet it grows with the sheet's own type.
+    unit: pt
+    side: max
+    value: 13.0
+    read_by: [ornaments.BLOCK_TITLE_PT]
+
+  title_block_label_pt:
+    says: The label size of the sheets the drawing block was drawn for.
+    unit: pt
+    side: min
+    value: 7.0
+    read_by: [ornaments.BLOCK_LABEL_PT]
+
+  key_water_like_max:
+    says: How near a colour of a video's key stands to the water's for a reader to take the one for the other.
+    unit: delta_e
+    side: max
+    value: 28.0
+    read_by: [video_key.WATER_LOOKS_LIKE]
+
+  name_ground_seen_min:
+    says: How much of the ground round a name a picture covers for the name to stand on the picture.
+    unit: share
+    side: min
+    value: 0.5
+
+  subject_on_land_min:
+    says: The share of a map's own points and lines that lies on land from which the map is of the land and not of the sea.
+    unit: share
+    side: min
+    value: 0.5
+
+  window_all_land_min:
+    says: The share of a page's own ground that is land from which what lies past it is drawn as land too.
+    unit: share
+    side: min
+    value: 0.999
+
+  bleed_usual:
+    says: The bleed of a print PDF when the ask says "bleed" and no width; what print shops usually take.
+    unit: mm
+    side: max
+    value: 3
+
+  letters_under_tag_weight:
+    says: How much letters under the words "In view" count against a place for them, beside the spread of tones there (0 to about 60).
+    unit: ratio
+    side: max
+    value: 200
+
+  letter_tone_near:
+    says: A pixel this near the tone of the map's letters (0 to 255) is taken for a letter.
+    unit: count
+    side: max
+    value: 60
+
+  locator_line_least:
+    says: The least length of coast or border in a widened locator, as a share of its width; with less, the outline of the map's state is drawn instead.
+    unit: share
+    side: min
+    value: 0.6
+
+  privacy_frame_steps:
+    says: The least width of a map of rounded or moved positions, in steps of the rounding; nearer, the sheet shows the grid of the rounding and no place.
+    unit: count
+    side: min
+    value: 16
+
+  points_hidden_min:
+    says: The points of one layer under the key, the locator or another box on the map from which a check says so.
+    unit: count
+    side: min
+    value: 3
+    read_by: [display.figure_place.HIDDEN_MIN]
+
+  points_hidden_share_min:
+    says: The same, as a share of the layer's points on the sheet.
+    unit: share
+    side: min
+    value: 0.03
+    read_by: [display.figure_place.HIDDEN_SHARE]
+
+  names_of_few_max:
+    says: The places or areas of the map's own layer that are named without the asking, where each has a name; of more, the person says which.
+    unit: count
+    side: max
+    value: 40
+    read_by: [compose_ask.FEW_NAMED]
+
   said_names_of_a_layer_max:
     says: The features of one layer that a title or a message names and that are labelled for it; of more the person labels the layer.
     unit: count
@@ -2736,6 +2860,18 @@ limits:
     unit: share
     side: min
     value: 0.9
+
+  locator_away_share:
+    says: How far from the box of a locator the towns stand that are named to place it; nearer, they are suburbs of the city mapped.
+    unit: share
+    side: min
+    value: 0.2
+
+  locator_rim_share:
+    says: How far inside the locator's rim such a town stands, so its name has room.
+    unit: share
+    side: min
+    value: 0.08
 
   locator_city_map_km:
     says: The widest map whose locator names the largest town of its box as the place it is of.

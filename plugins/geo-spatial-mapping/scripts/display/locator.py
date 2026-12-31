@@ -130,3 +130,14 @@ def wider_than_a_city(box, crs) -> bool:
     """A map wider than a city and its surroundings is not a map of its largest town: "Phoenix", with no dot, stood beside the box of Arizona."""
     import geom as gk
     return not gk.is_degrees(crs) and max(box[2] - box[0], box[3] - box[1]) > limits.get("locator_city_map_km") * 1000.0
+
+
+def well_away(towns, box, win):
+    """The towns of a locator far enough from its box to be told from it, and off the window's rim: the marks a reader finds the box by."""
+    wide, tall = win[2] - win[0], win[3] - win[1]
+    gap, rim = limits.get("locator_away_share"), limits.get("locator_rim_share")
+    x, y = shapely.get_x(towns.geometry.values), shapely.get_y(towns.geometry.values)
+    dx = np.maximum(np.maximum(box[0] - x, x - box[2]), 0) / wide
+    dy = np.maximum(np.maximum(box[1] - y, y - box[3]), 0) / tall
+    clear = (x > win[0] + rim * wide) & (x < win[2] - rim * wide) & (y > win[1] + rim * tall) & (y < win[3] - rim * tall)
+    return towns[(np.hypot(dx, dy) >= gap) & clear]

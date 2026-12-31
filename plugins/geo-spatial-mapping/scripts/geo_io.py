@@ -130,6 +130,10 @@ READ_ONLY_FORMATS: dict[str, Fmt] = {f.key: f for f in [
 ]}
 
 
+# 5.32.3 (62-8): a table compressed with gzip (.csv.gz, .tsv.gz) is read as it stands: OpenCelliD's own downloads and the cell API
+# reads (coverage_fetch) are written that way, and the ops refused them ("unsupported file type '.gz'")
+GZ_TABLE_EXTS = (".csv", ".tsv")
+
 # extensions read only when a person names the file (never claimed by a folder scan or the formats table): a .txt is a README or notes
 # far more often than a table, but a delimited .txt handed over as a site list is still read as one
 EXPLICIT_EXTS = {".txt": "csv"}
@@ -138,6 +142,8 @@ EXPLICIT_EXTS = {".txt": "csv"}
 def detect_format(path: str | Path) -> str:
     p = Path(path)
     ext = p.suffix.lower()
+    if ext == ".gz" and Path(p.stem).suffix.lower() in GZ_TABLE_EXTS:
+        return "csv"             # 5.32.3 (62-8): a gzipped table (OpenCelliD's cells, api_<window>.csv.gz) is read as the CSV it holds
     for f in FORMATS.values():
         if ext in f.exts:
             return f.key
@@ -544,7 +550,12 @@ def sniff_delimiter(p: Path, encoding: str = "utf-8-sig") -> str:
     """The delimiter of a text table, from its first 8 KB: comma, semicolon, tab or pipe. csv.Sniffer decides; when it cannot, the most
     frequent of the four on the header line wins, and a comma is the last resort (so a one-column file still reads)."""
     import csv
-    raw = p.read_bytes()[:CSV_SNIFF_BYTES]
+    if p.suffix.lower() == ".gz":
+        import gzip
+        with gzip.open(p, "rb") as f:
+            raw = f.read(CSV_SNIFF_BYTES)
+    else:
+        raw = p.read_bytes()[:CSV_SNIFF_BYTES]
     try:
         head = raw.decode(encoding)
     except UnicodeDecodeError:
@@ -721,9 +732,15 @@ def _gpkg_where(gdf, where):
     would read it."""
     import pyogrio
     scratch = Path(tempfile.mkdtemp(prefix="gmap_io_"))
+    if where:                                            # SQLite has no ILIKE; its LIKE takes no notice of the case (quoted text is left as it is)
+        where = "'".join(re.sub(r"\bilike\b", "LIKE", s, flags=re.I) if i % 2 == 0 else s for i, s in enumerate(str(where).split("'")))
     try:
         pyogrio.write_dataframe(gdf, scratch / "t.gpkg", driver="GPKG", layer="t")
-        return pyogrio.read_dataframe(scratch / "t.gpkg", layer="t", where=where)
+        try:
+            return pyogrio.read_dataframe(scratch / "t.gpkg", layer="t", where=where)
+        except (ValueError, pyogrio.errors.DataSourceError, pyogrio.errors.FeatureError) as ex:
+            raise GeoIOError(f"the condition \"{where}\" cannot be read ({str(ex)[:160]}); it is an SQL condition on the columns "
+                             f"{', '.join(str(c) for c in gdf.columns if c != gdf.geometry.name)[:300]}, such as name LIKE '%port%' or kind = 'a'") from None
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

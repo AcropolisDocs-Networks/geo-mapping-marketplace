@@ -13,6 +13,9 @@ The result and a report {filled_km2, dropped} are returned; map_plan.choose_grou
 """
 from __future__ import annotations
 
+import geom as gk
+import limits
+
 CORE_KM = 2.0                 # Natural Earth 10m's coast is within about this of the true one at the scales detailed ground is drawn
 MAX_STRAY_VERTICES = 6        # a detached part with this many corners or fewer is a cut artefact, not an island
 KM_PER_DEG = 111.32
@@ -44,6 +47,7 @@ def _cut_share(piece, core_edge) -> float:
 
 
 ISLAND_MIN_KM2 = 5.0             # a missing island smaller than this is left out
+LONG_COAST = int(limits.get("long_coast_points"))      # a piece of land with more points than this is measured by samples
 ISLAND_COVER_MAX = 0.1           # an island the land covers less than this share of is missing
 
 
@@ -53,25 +57,37 @@ def restore_islands(land, ne_land, window) -> tuple:
     An island of the Natural Earth land that lies in the window and that `land` hardly covers is taken from Natural Earth."""
     import math
 
+    import numpy as np
     import shapely
     from shapely.geometry import box
     if land is None or ne_land is None or ne_land.is_empty:
         return land, []
     wbox = box(*window)
     k = max(math.cos(math.radians((window[1] + window[3]) / 2)), 0.2)
-    shapely.prepare(land)
+    here = np.asarray(_parts(land), dtype=object)           # asked piece by piece: each island was cut against the coast of the whole window
+    tree = shapely.STRtree(here)
+
+    def covered(q) -> float:
+        if shapely.get_num_coordinates(q) > LONG_COAST:     # a continent is there or it is not: a few hundred points of it tell
+            x0, y0, x1, y1 = q.bounds
+            gx, gy = (v.ravel() for v in np.meshgrid(np.linspace(x0, x1, 42)[1:-1], np.linspace(y0, y1, 42)[1:-1]))
+            shapely.prepare(q)
+            on = shapely.contains_xy(q, gx, gy)
+            if on.sum() >= 50:
+                return float(q.area) * len(np.unique(tree.query(shapely.points(gx[on], gy[on]), predicate="intersects")[0])) / float(on.sum())
+        return float(shapely.area(shapely.intersection(here[tree.query(q)], q)).sum()) if len(here) else 0.0
     add, said = [], []
     for p in _parts(ne_land):
         if not p.intersects(wbox):
             continue
         q = shapely.intersection(p, wbox)
         km2 = float(q.area) * KM_PER_DEG * KM_PER_DEG * k
-        if km2 < ISLAND_MIN_KM2 or (land.intersects(q) and float(shapely.intersection(land, q).area) > ISLAND_COVER_MAX * float(q.area)):
+        if km2 < ISLAND_MIN_KM2 or covered(q) > ISLAND_COVER_MAX * float(q.area):
             continue
         add.append(q)
         c = q.representative_point()
         said.append((round(c.x, 2), round(c.y, 2), round(km2)))
-    return (shapely.make_valid(shapely.union_all([land, *add])) if add else land), said
+    return (shapely.make_valid(gk.joined([land, *add])) if add else land), said
 
 
 def mend_land(land, ne_land, window) -> tuple:

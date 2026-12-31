@@ -71,11 +71,15 @@ class Ctx:
     base: object = None                     # the folder a relative raster or DEM path is read from (the MapSpec's folder) (M12)
     dem: object = None                      # callable(bounds_wgs84, res_m) -> (path, record): the DEM an op uses when it names none (M12)
     raster_fetch: object = None             # callable(entry_id, bounds_wgs84) -> raster_fetch.raster_for result; tests replace it (M12)
+    later: tuple = ()                       # the layers of the map that come after this one, not read yet: named in the refusal of an op that asks for one
     engine: str | None = None               # auto | pandas | duckdb for the aggregate ops (the layer's `engine:`, an op's own wins) (M16)
 
     def other(self, name, op: str):
         if not name:
             raise OpsError(f"op '{op}' needs `layer:` naming another layer" + (f" (known: {', '.join(sorted(self.layers))})" if self.layers else ""))
+        if name not in self.layers and name in self.later:
+            raise OpsError(f"op '{op}': layer '{name}' comes later in the map's list of layers, and an op reads only those before its own: move '{name}' above "
+                           f"'{self.layer_id}'")
         if name not in self.layers:
             raise OpsError(f"op '{op}': layer '{name}' is not available" + (f"; known layers: {', '.join(sorted(self.layers))}" if self.layers else " (give it with --other)"))
         g = self.layers[name]
@@ -801,9 +805,10 @@ def op_concave_hull(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 
 def op_voronoi(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """voronoi {clip_layer | bbox, id_field, extend_km, merge_m, max_km}: best-server cells by straight-line distance (geometry only, no
+    """voronoi {clip_layer | bbox, id_field, extend_km, merge_m, merge_how, max_km}: best-server cells by straight-line distance (geometry only, no
     propagation model). 4.1.0: merge_m first merges sites closer than that into one (masts of one site), and max_km cuts each
-    cell to that distance round its site (a lone site no longer owns the desert)."""
+    cell to that distance round its site (a lone site no longer owns the desert). 5.32.3 (62-7): merge_how disc (the default) gives
+    each site the points within merge_m of it, the most crowded first; chain links points in a chain, as before."""
     import geopandas as gpd
     import shapely
     _require_crs(gdf, "voronoi")
@@ -813,23 +818,8 @@ def op_voronoi(gdf, p: dict, ctx: Ctx) -> OpResult:
     m = _in_measure(gdf, crs)
     merged_note = None
     if p.get("merge_m"):
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
-        from scipy.spatial import cKDTree
-        mm = to_metres(p["merge_m"], "m", "merge_m")[0]
-        xy = shapely.get_coordinates(m.geometry.values)
-        pr = cKDTree(xy).query_pairs(mm, output_type="ndarray")
-        k, lab = connected_components(coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(len(m), len(m))), directed=False)
-        if k < len(m):
-            keep = m.reset_index(drop=True).copy()
-            keep["_site"] = lab
-            keep["merged_n"] = keep.groupby("_site")["_site"].transform("size")
-            cx = keep.groupby("_site").geometry.apply(lambda g: shapely.get_coordinates(g.values).mean(axis=0))
-            keep = keep.drop_duplicates("_site").set_index("_site")
-            keep = gpd.GeoDataFrame(keep.drop(columns=[keep.geometry.name]), geometry=gpd.points_from_xy([v[0] for v in cx.loc[keep.index]],
-                                    [v[1] for v in cx.loc[keep.index]]), crs=crs).reset_index(drop=True)
-            merged_note = f"{len(m) - len(keep)} site(s) within {_fmt(mm)} m of another were merged ({len(m)} points, {len(keep)} sites; `merged_n` counts them)"
-            m = keep
+        import cell_ops
+        m, merged_note = cell_ops.merge_points(m, p, crs)
     n = len(m)
     pts = m.geometry.values
     uniq = len(set(shapely.to_wkb(pts)))
@@ -3367,6 +3357,20 @@ def op_filter(gdf, p: dict, ctx: Ctx) -> OpResult:
 
 
 OPS["filter"] = op_filter
+
+
+def op_cell_sites(gdf, p: dict, ctx: Ctx) -> OpResult:
+    """cell_sites {radio: LTE | NR, net, mcc, gnb_bits, merge_m}: OpenCelliD cells (radio, mcc, net, cell, lon, lat) grouped into their sites:
+    an LTE cell's eNodeB is cell // 256 and an NR cell's gNB is cell >> (36 - gnb_bits). One point per site at the mean of its cells, with
+    site_id, cells and network (the MCC-MNC table's name). net keeps one network (net: 2); several: net: [2, 3]. Sites of one network at
+    one position (or within merge_m) are one mast: enodebs counts them and site_id lists their ids."""
+    import cell_ops
+    return cell_ops.cell_sites(gdf, p, ctx)
+
+
+OPS["cell_sites"] = op_cell_sites
+EQUIVALENTS_5230["cell_sites"] = ("gdf[gdf.radio == 'LTE'].assign(site_id=gdf.cell // 256).groupby(['mcc', 'net', 'site_id']).agg(...)",
+                                  "SELECT mcc, net, cell / 256 AS site_id, count(*), ST_Centroid(ST_Collect(geom)) ... GROUP BY 1, 2, 3")
 EQUIVALENTS_5230["filter"] = ("gdf[gdf[field] == value] (or .isin(values), .between(min, max))", "SELECT * FROM layer WHERE field = value")
 
 

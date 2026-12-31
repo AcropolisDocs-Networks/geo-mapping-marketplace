@@ -190,7 +190,9 @@ def nice_key_values(lo: float, hi: float, n: int = 3) -> list[float]:
     out = [top]
     for ratio in (0.5, 0.1, 0.25):
         v = min(base, key=lambda c: abs(math.log(c / (top * ratio))))
-        if v >= lo * 0.5 and all(v * 1.8 <= u for u in out):
+        # 5.32.3 (62-18): apart from every size already in the key, above or below it; the old test took each new value for the
+        # smallest, so a quarter of the top never joined once a tenth had (a 3-size key of Nairobi's sites had 2 sizes)
+        if v >= lo * 0.5 and all(max(v, u) >= 1.8 * min(v, u) for u in out):
             out.append(v)
         if len(out) == n:
             break
@@ -302,7 +304,7 @@ def status_block(layer: dict, tokens: dict, categories: list[dict]) -> dict:
         if not c.get("shape"):
             raise LegendError(f"status '{c['label']}' needs a shape as well as a color")
         items.append({"label": c["label"], "shape": c["shape"], "size_mm": 3.0, "fill": c["fill"], "stroke": tokens["background"], **({"nodata": True} if c.get("nodata") else {})})
-    return {"layer": layer["id"], "title": _layer_title(layer), "kind": "points", "items": items}
+    return {"layer": layer["id"], "title": _layer_title(layer), "kind": "points", "items": items, "note": _note(layer)}
 
 
 # ---------------------------------------------------------------------------------------------------------------- M15 layouts
@@ -699,3 +701,11 @@ def check_blocks(blocks: list[dict], layers: list[dict], classified: dict) -> li
 def _numbers(label: str) -> list[str]:
     import re
     return re.findall(r"\d[\d,]*\.?\d*", label)
+
+
+def on_off(ly: dict) -> dict:
+    """5.32.3 (62-19): the schema reads legend.on false as include false, but the key drew the layer; the layer, with include false."""
+    lg_ = ly.get("legend")
+    if isinstance(lg_, dict) and lg_.get("on") is False and "include" not in lg_:
+        ly["legend"] = {**lg_, "include": False}
+    return ly

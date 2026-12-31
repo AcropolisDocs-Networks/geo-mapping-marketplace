@@ -321,6 +321,18 @@ def without_edge(m: Mark) -> Mark:
     return replace(m, stroke=None, stroke_mm=0.0, dash="") if m.fill and m.opacity > 0 else Mark("none")
 
 
+def one_tone(geoms, m: Mark):
+    """The ground a see-through class covers, as one area, where its areas lie over each other (the sectors of neighbouring sites): drawn one
+    by one, the overlaps come out darker than the key and read as another class. None where they don't, or the fill is solid."""
+    import geom as gk
+    import shapely
+    if not m.fill or m.opacity >= 1 or len(geoms) < 2:
+        return None
+    whole = gk.joined(geoms)
+    twice = float(shapely.area(np.asarray(geoms, dtype=object)).sum()) - float(whole.area)
+    return whole if twice > limits.get("one_tone_overlap_min") * float(whole.area) else None
+
+
 def edges_once(geoms) -> np.ndarray:
     """The outlines of areas as lines, a border that two of them share once."""
     import shapely

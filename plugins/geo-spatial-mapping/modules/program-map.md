@@ -15,8 +15,8 @@ GMAP_ROOT="${CLAUDE_PLUGIN_ROOT}"
   [ -f "$d/scripts/gmap_common.py" ] && echo "$(grep -o '"version": *"[0-9.]*' "$d/.claude-plugin/plugin.json" 2>/dev/null | tr -dc 0-9.) $d"; done | sort -V | tail -1 | cut -d' ' -f2-)
 [ -f "$GMAP_ROOT/scripts/gmap_common.py" ] || { echo "geo-spatial-mapping: plugin root not found" >&2; false; }
 GP=${USERPROFILE:-}/.geo-mapping/runtime/venv/Scripts/python.exe; if [ -f "$GP" ]; then python3(){ "$GP" "$@";}; fi
-python3 "$GMAP_ROOT/scripts/pipelines.py" plan program-map --tracker TRACKER.csv [--coordinates VENUES.csv] --option out=./maps [--option name=Venue] [--option status=Status] [--option labels=true] [--option title="..."]
-python3 "$GMAP_ROOT/scripts/pipelines.py" run  program-map --tracker TRACKER.csv [--coordinates VENUES.csv] --option out=./maps [--option name=Venue] [--option status=Status] [--option labels=true] [--option title="..."] --confirm TOKEN
+python3 "$GMAP_ROOT/scripts/pipelines.py" plan program-map --tracker TRACKER.csv [--coordinates VENUES.csv] --option out=./maps [--option name=Venue] [--option status=Status] [--option labels=true] [--option privacy_m=100] [--option streets=FILE] [--option title="..."]
+python3 "$GMAP_ROOT/scripts/pipelines.py" run  program-map --tracker TRACKER.csv [--coordinates VENUES.csv] --option out=./maps [--option name=Venue] [--option status=Status] [--option labels=true] [--option privacy_m=100] [--option streets=FILE] [--option title="..."] --confirm TOKEN
 ```
 
 ## Flow

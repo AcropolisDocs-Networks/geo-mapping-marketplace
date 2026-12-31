@@ -236,6 +236,60 @@ def _draw_line_path(stream, d: str) -> None:
         last = letter
 
 
+def _line_path_box(d: str) -> tuple | None:
+    """The bounding box (x, y, width, height) of a path in the straight-line form, or None for another form or an empty one. WeasyPrint cuts the
+    text of a path down one command at a time to find it, so a road network in one path of 5 MB took minutes, once for each group round it."""
+    if _TEXT_D.fullmatch(d):
+        import numpy as np
+        at = np.array(re.findall(_NUM, d.replace("h0", "")), dtype=float).reshape(-1, 2)
+        if not len(at):
+            return None
+        (x0, y0), (x1, y1) = at.min(axis=0).tolist(), at.max(axis=0).tolist()
+        return x0, y0, x1 - x0, y1 - y0
+    if not _FAST_D.fullmatch(d) or re.search("[Zz][lhv]", d):         # after a close WeasyPrint's box goes on from the last point, its drawing from the first
+        return None
+    rec = _Points()
+    _draw_line_path(rec, d)
+    xs, ys = [p[0] for p in rec.at[1:]], [p[1] for p in rec.at[1:]]          # the first is the `0 0 m` WeasyPrint opens every path with
+    return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)) if xs else None
+
+
+class _Points:
+    def __init__(self):
+        self.at = []
+
+    def move_to(self, x, y):
+        self.at.append((x, y))
+    line_to = move_to
+
+    def close(self):
+        pass
+
+
+def _fast_boxes() -> bool:
+    """The box of a straight-line path without WeasyPrint's walk, when both give the same box for the sample paths."""
+    try:
+        bb = sys.modules["weasyprint.svg.bounding_box"]             # the package holds a function of the same name
+        stock = bb.BOUNDING_BOX_METHODS["path"]
+        if getattr(stock, _FAST_FLAG, False):
+            return True
+        from types import SimpleNamespace
+        plain = SimpleNamespace(point=lambda x, y, fs: (float(x), float(y)), length=lambda v, fs: float(v))
+        for d in SELFTEST_PATHS:
+            mine = _line_path_box(d)
+            if mine is not None and any(round(a - b, 6) for a, b in zip(mine, stock(plain, _Node(d), 12.0), strict=True)):
+                return False
+
+        def box(svg, node, font_size):
+            got = _line_path_box(node.get("d", "") or "")
+            return got if got is not None else stock(svg, node, font_size)
+        setattr(box, _FAST_FLAG, True)
+        bb.BOUNDING_BOX_METHODS["path"] = box
+        return True
+    except Exception:  # noqa: BLE001 - as below: WeasyPrint's own box is always correct
+        return False
+
+
 def _fast_paths(mod) -> bool:
     """Install W5 on `weasyprint.svg` when the self-test passes. Returns whether it is installed."""
     if os.environ.get("GMAP_PDF_FASTPATH") == "0":
@@ -263,6 +317,7 @@ def _fast_paths(mod) -> bool:
         setattr(path, _FAST_FLAG, True)
         path.stock = stock
         tags["path"] = path
+        _fast_boxes()
         return True
     except Exception:  # noqa: BLE001 - the fast path is an optimisation; WeasyPrint's own drawing is always correct
         return False

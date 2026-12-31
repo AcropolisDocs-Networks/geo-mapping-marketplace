@@ -895,6 +895,8 @@ def data_layers(d: dict, src: str, source_layer: str | None, t: dict, *, visible
                         "text-radial-offset": ["max", LABEL_GAP_EM, ["/", ["+", radius, _num(rim / 2 + 2.5)], LABEL_PX]], "text-optional": True, "text-padding": 2,
                         # 5.27.0 (first pass): the names of the largest first (`_sk`, webmap.name_order): Britain's third summit had none
                         "symbol-sort-key": ["coalesce", ["get", "_sk"], 0]})
+            if d.get("d3") == "mast" or d.get("mast"):
+                lay["text-variable-anchor"] = ["bottom"]       # a pole's name stands over it: beside it, a name crossed onto the stadium it stands round
             if d.get("labelAlone"):
                 for k_ in ("text-variable-anchor", "text-radial-offset", "text-justify"):
                     lay.pop(k_)
@@ -1219,12 +1221,13 @@ def bundled_layers(bdefs: list[dict], detail_zoom: int, over: str | None = None)
 
 
 def style(*, t: dict, bdefs: list[dict], base_defs: list[dict], defs: list[dict], tiles: dict, label_fields: dict,
-          clusters: dict, names_on: bool, label_zoom: float = 0, admin_color: str, water_color: str, detail_zoom: int) -> dict:
+          clusters: dict, names_on: bool, label_zoom: float = 0, admin_color: str, water_color: str, detail_zoom: int, dry_from: float | None = None) -> dict:
     """The MapLibre style of the page. GeoJSON sources carry `{"gm": id}` in place of their data; the page fills them from #gmap-data. The
     bundled background's credit is the attribution control's own text (customAttribution, as on the Leaflet page), so its sources carry none;
     a basemap source carries its provider's credit, which MapLibre shows while the basemap is on."""
     sources: dict = {}
-    layers: list[dict] = [{"id": "gm-water", "type": "background", "paint": {"background-color": t["water"]}, "metadata": _meta("bundled", "bundled")}]
+    layers: list[dict] = [{"id": "gm-water", "type": "background", "paint": {"background-color": t["water"] if dry_from is None else ["step", ["zoom"], t["water"], dry_from, t["land"]]},
+                           "metadata": _meta("bundled", "bundled")}]
     for b in (b for b in bdefs if not b.get("over")):
         # 5.25.17 (run 24, item 70): MapLibre's own simplifying crossed a marsh coast with itself, and a wedge of James Island was drawn as water; the
         # ground is generalized for the page already (page_ground.DETAIL_MAX_KB), so it is drawn as it is

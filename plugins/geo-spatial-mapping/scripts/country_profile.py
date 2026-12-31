@@ -49,7 +49,7 @@ def profile(country: str | None) -> dict:
     own = FOLDER / f"{str(row.get('iso3') or '').lower()}.yaml"
     d = dict(gc.load_yaml(own if row and own.is_file() else FOLDER / "any.yaml"))
     crs = (gc.load_yaml(HERE.parent / "data" / "national-crs.yaml").get("countries") or {}).get(cc) if cc else None
-    return {**d, "iso2": cc, "iso3": row.get("iso3"), "name": row.get("name"), "own": bool(row) and own.is_file(), "crs": crs, "distance": row.get("units") or "km",
+    return {**d, "frame": d.get("frame") or (d.get("frames") or {}).get(str(row.get("iso3"))), "iso2": cc, "iso3": row.get("iso3"), "name": row.get("name"), "own": bool(row) and own.is_file(), "crs": crs, "distance": row.get("units") or "km",
             "locale": row.get("locale") or "en-GB", "paper": row.get("paper") or "a"}
 
 

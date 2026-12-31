@@ -38,6 +38,7 @@ import geo_ops  # noqa: E402
 import gmap_common as gc  # noqa: E402
 
 OTHER_ID = "other"
+OTHER_PARAM = {"massing": "opening"}             # an op that names its second layer by a word of its own
 CHART_ONLY = {"rose_title"}          # words of the figure written beside the file: no op reads them
 # flags that map straight onto op parameters; (flag, parameter, kind)
 PARAM_FLAGS = [
@@ -321,7 +322,7 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
         if other_layer and other_layer not in layers:
             layers[other_layer] = ro.gdf
         other_rows = len(ro.gdf)
-        p.setdefault("layer", OTHER_ID)
+        p.setdefault(OTHER_PARAM.get(op, "layer"), OTHER_ID)
     if op in ("population_covered", "coverage_share") and p.get("within") and Path(str(p["within"])).expanduser().is_file():
         area = Path(str(p["within"])).expanduser()             # a third file: only what lies inside its areas is counted
         p["within"] = area.stem

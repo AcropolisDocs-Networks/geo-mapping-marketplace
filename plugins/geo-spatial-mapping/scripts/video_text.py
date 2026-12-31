@@ -170,3 +170,9 @@ class Pen(ImageDraw.ImageDraw):
 def pen(image) -> Pen:
     """Pillow's Draw on this image, with its words set as a reader expects them."""
     return Pen(image)
+
+
+def told_line(subtitle, mode: str, shown: bool, tl: dict | None) -> str | None:
+    """The page's subtitle under a circling flight's title: that video has no story line of its own, and what the map tells was on no frame of it."""
+    words = " ".join(str(subtitle or "").split())
+    return words if words and shown and mode == "orbit" and not (tl or {}).get("story") else None

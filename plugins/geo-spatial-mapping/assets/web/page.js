@@ -262,6 +262,7 @@
     // The phone's small key: the keys of the layers on the map now, switched on and inside their zooms, as many rows as fit. A page's chapters
     // and its reader switch layers, so it is chosen here and not when the page is built (webmap_key.minikey_html writes every row).
     var mk = document.querySelector(".gm-minikey");
+    if (mk) mk.addEventListener("click", function () { mk.classList.toggle("gm-folded"); });          // a tap folds it off the map, another brings it back
     function miniKey() {
       if (!mk) return;
       var z = E.zoom ? E.zoom() : null, show = [];

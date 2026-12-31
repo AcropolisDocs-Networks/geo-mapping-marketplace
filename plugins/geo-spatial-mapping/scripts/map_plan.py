@@ -1783,7 +1783,7 @@ def apply_layer_ops(layer: dict, gdf, ctx_layers: dict | None, measure_crs: str 
     if not ops:
         return gdf, [], [], [], []
     ctx = geo_ops.Ctx(layers={k: v for k, v in (ctx_layers or {}).items() if k != lid}, layer_id=lid, measure_crs=measure_crs, base=base,
-                      dem=ops_dem_resolver(spec or {}, base or Path.cwd()), engine=layer.get("engine"))
+                      dem=ops_dem_resolver(spec or {}, base or Path.cwd()), engine=layer.get("engine"), later=tuple(str(x.get("id")) for x in (spec or {}).get("layers") or [] if x.get("id") not in (ctx_layers or {}) and x.get("id") != lid))
     try:
         gdf, notes, findings = geo_ops.apply_ops(gdf, ops, ctx)
     except geo_ops.MeasureCRSError as ex:
@@ -2056,6 +2056,7 @@ def postload(layer: dict, gdf, base: Path, ctx_layers: dict | None = None, measu
         out["notes"] += notes
         out["findings"] += fs
         out["privacy"] = rec
+        sp.say_in_key(layer, spec)
     if layer.get("wedges"):
         import telecom_geo as tg
         w = layer["wedges"]
@@ -2340,6 +2341,7 @@ def layer_autos(spec: dict) -> dict:
                 ly["palette"] = rest
             else:
                 ly.pop("palette")
+        class_colours.palette_colors(ly)
         c = ly.get("classification")
         if isinstance(c, dict) and str(c.get("classes") or "").strip().lower() == "auto":
             c = ly["classification"] = {k: v for k, v in c.items() if k != "classes"}
@@ -2443,7 +2445,7 @@ def prepare(spec_path, *, mode: str | None = None, brand: str | None = None, tem
     plans: dict[str, LayerPlan] = {}
     loaded: dict[str, object] = {}            # each layer's frame after its own steps, by id: what another layer's ops see (M11)
     used_by: dict[str, list[str]] = {}
-    for ly in spec["layers"]:
+    for ly in map(lg.on_off, spec["layers"]):
         for ref in ml.op_layer_refs(ly):
             used_by.setdefault(ref, []).append(ly["id"])
     pre_notes: list[str] = []                 # notes made before the Plan exists (a layer repair, an op); appended to plan.notes below
@@ -3425,7 +3427,7 @@ def plain_popup(pop: dict) -> dict:
     import re as _re
     out = dict(pop)
     if isinstance(out.get("fields"), list) and any(isinstance(f, dict) for f in out["fields"]):
-        labels = dict(out.get("labels") or {})
+        labels, units = dict(out.get("labels") or {}), dict(out.get("units") or {})
         names = []
         for f in out["fields"]:
             name = str((f.get("field") or f.get("name") or "") if isinstance(f, dict) else f)
@@ -3434,7 +3436,11 @@ def plain_popup(pop: dict) -> dict:
             names.append(name)
             if isinstance(f, dict) and f.get("label") and name not in labels:
                 labels[name] = str(f["label"])
+            if isinstance(f, dict) and f.get("unit") and name not in units:
+                units[name] = str(f["unit"])                 # 85: "Nearest listed site 16.9", its km lost on the way to the page
         out["fields"] = names
+        if units:
+            out["units"] = units
         if labels:
             out["labels"] = labels
     m = _re.fullmatch(r"\{([^{}]+)\}", str(out.get("title") or "").strip())

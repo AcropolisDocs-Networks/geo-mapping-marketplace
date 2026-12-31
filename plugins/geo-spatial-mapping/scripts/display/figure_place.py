@@ -133,3 +133,29 @@ def detail_corner(d: dict, evaluate, geoms, tree, limit: float) -> None:
         return
     good = [t for t in tries if not any(t[0])]
     _f, _s, d["k"], d["corner"] = min(good, key=lambda t: (DETAIL_COVER_COST * t[1][2] + 1.0 - t[2], t[1])) if good else min(tries, key=lambda t: t[1])
+
+
+HIDDEN_MIN, HIDDEN_SHARE = int(limits.get("points_hidden_min")), limits.get("points_hidden_share_min")
+SAID_AS = {"legend": "the legend", "inset": "the locator", "title": "the title", "data_table": "the table", "north": "the north arrow", "scale": "the scale bar", "logo": "the logo"}
+
+
+def points_hidden(plan, placed: dict) -> list[tuple[str, dict]]:
+    """[(words, detail)] of each layer of the map's own points of which some lie under a box on the map: seven stations of a line stood under the key and the
+    locator, and nothing said so. A few of thousands are not told."""
+    out = []
+    for l in plan.layers:
+        marks = (getattr(plan, "_obstacles_by_layer", None) or {}).get(l.id) or []
+        if l.role in ("context", "labels") or l.kind != "point" or not marks:
+            continue
+        under: dict[str, int] = {}
+        for r in marks:
+            x, y = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            on = next((k for k, v in placed.items() if k in SAID_AS and v["rect"].x0 <= x <= v["rect"].x1 and v["rect"].y0 <= y <= v["rect"].y1), None)
+            if on:
+                under[on] = under.get(on, 0) + 1
+        n = sum(under.values())
+        if n >= HIDDEN_MIN and n >= HIDDEN_SHARE * len(marks):
+            where = " and ".join(SAID_AS[k] for k in sorted(under, key=lambda k: -under[k]))
+            out.append((f"{n} of the {len(marks)} points of '{l.id}' on the sheet lie under {where}, where nobody sees them: give the map more room (extent.padding_pct), or the box "
+                        "another corner (its position under elements)", {"layer": l.id, "hidden": n, "of": len(marks), "under": under}))
+    return out
