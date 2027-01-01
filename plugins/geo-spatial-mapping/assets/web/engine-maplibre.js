@@ -1078,6 +1078,7 @@
         var fs = (data[fl.layer] || {}).features || [];
         if (!l || !fs.length || fs.length > MOST_LABELS || (l.layout || {})["icon-image"]) return;
         var gone = {}, turn = {}, keep = {}, under = {}, big = window.__gmMarks || 1, above = l.layout["text-variable-anchor"].length === 1;      // a video's names are drawn larger
+        var said = [], places = l.layout["text-variable-anchor"], runs = fl.off && !above ? gmapSides.lines(data, fl.off, fl.field, function (c) { return map.project(c); }, w, h) : null;
         fs.forEach(function (f) {
           var g = f.geometry, words = f.properties && f.properties[fl.field] != null ? String(f.properties[fl.field]) : "";
           if (!g || g.type !== "Point" || !words) return;
@@ -1085,23 +1086,32 @@
           function out(a, b) { return gmapView.cut({ left: a, right: b, top: q.y - (above ? 26 : 9) * big, bottom: q.y + (above ? 0 : 9) * big }, w, h, boxes); }
           if (q.x < -wide || q.x > w + wide || q.y < -20 * big || q.y > h + 20 * big) return;
           if (window.__gmOver && window.__gmOver.some(function (t) { return q.x > t.left && q.x < t.right && q.y > t.top && q.y < t.bottom; })) under[words] = 1;
+          if (runs) said.push({ words: words, x: q.x, y: q.y, wide: wide - 9 * big });
           if (above) { if (out(q.x - wide / 2, q.x + wide / 2)) gone[words] = 1; return; }
           var r = out(q.x, q.x + wide), s = out(q.x - wide, q.x);
           if (r && s) gone[words] = 1; else if (r) turn[words] = 1; else if (s) keep[words] = 1;
         });
-        var a = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), covered = Object.keys(under).sort(), key = [a, left, right, covered].map(function (v) { return v.join("|"); }).join("||");
+        // on a map of lines a name keeps off the lines its point is not on, or waits for a closer zoom
+        var sides = gmapSides.of(said, places, runs, { high: 12 * big, gap: 9 * big }) || {}, kinds = {};
+        Object.keys(sides).forEach(function (n) {
+          var free = sides[n].filter(function (p) { return !(turn[n] ? /left$/ : keep[n] ? /right$/ : /^$/).test(p); });
+          if (!free.length) gone[n] = 1; else { (kinds[free.join()] = kinds[free.join()] || []).push(n); }
+          delete turn[n]; delete keep[n];
+        });
+        var a = Object.keys(gone).sort(), left = Object.keys(turn).sort(), right = Object.keys(keep).sort(), covered = Object.keys(under).sort(), key = [a, left, right, covered].concat(Object.keys(kinds).sort().map(function (k) { return [k].concat(kinds[k].sort()); })).map(function (v) { return v.join("|"); }).join("||");
         if (key === (cutData[l.id] || "||||||")) return;
         cutData[l.id] = key;
         if (window.__gmOver) offCovered(fl, covered);
         var gap = l.layout["text-radial-offset"], d = typeof gap === "number" ? gap : 1, k = 0.7 * d;
         var to = { left: [d, 0], right: [-d, 0], top: [0, d], bottom: [0, -d], "top-left": [k, k], "top-right": [-k, k], "bottom-left": [k, -k], "bottom-right": [-k, -k] };
         var at = l.layout["text-variable-anchor"].reduce(function (v, w1) { return v.concat([w1, to[w1]]); }, []);
-        var get = ["to-string", ["get", fl.field]], no = ["!", ["in", get, ["literal", a]]];
+        var get = ["to-string", ["get", fl.field]], no = ["!", ["in", get, ["literal", a]]], cases = [[left, /right$/], [right, /left$/]].concat(Object.keys(kinds).map(function (k) {
+          return [kinds[k], new RegExp("^(" + k.split(",").join("|") + ")$")]; })).filter(function (c) { return c[0].length; });
         maps.forEach(function (m) {
           if (!m.getLayer(l.id)) return;
           m.setFilter(l.id, a.length ? (l.filter ? ["all", l.filter, no] : no) : (l.filter || null));
-          m.setLayoutProperty(l.id, "text-variable-anchor-offset", left.length + right.length ? ["case", ["in", get, ["literal", left]], ["literal", only(at, /right$/)],
-            ["in", get, ["literal", right]], ["literal", only(at, /left$/)], ["literal", at]] : undefined);
+          m.setLayoutProperty(l.id, "text-variable-anchor-offset", cases.length ? cases.reduce(function (v, c) {
+            return v.concat([["in", get, ["literal", c[0]]], ["literal", only(at, c[1])]]); }, ["case"]).concat([["literal", at]]) : undefined);
         });
       });
     }
@@ -1258,9 +1268,9 @@
       var over = style.layers.filter(function (l) { return l.type === "symbol" && m.getLayer(l.id); })[0], before = over ? over.id : undefined;
       m.addLayer({ id: "gm-mark-tint", type: "fill", source: "gm-mark-cut", paint: { "fill-color": tk.emphasis, "fill-opacity": 0.35 } }, before);
       m.addLayer({ id: "gm-mark-case", type: "line", source: "gm-mark", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": tk.legend_bg, "line-width": 6, "line-opacity": 0.9 } }, before);
-      m.addLayer({ id: "gm-mark-line", type: "line", source: "gm-mark", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": tk.emphasis, "line-width": 2.5 } }, before);
+      m.addLayer({ id: "gm-mark-line", type: "line", source: "gm-mark", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": tk.label, "line-width": 2.5 } }, before);
       m.addLayer({ id: "gm-mark-dot", type: "circle", source: "gm-mark", filter: ["==", ["geometry-type"], "Point"],
-                   paint: { "circle-radius": 11, "circle-opacity": 0, "circle-stroke-color": tk.emphasis, "circle-stroke-width": 3 } });
+                   paint: { "circle-radius": 11, "circle-opacity": 0, "circle-stroke-color": tk.label, "circle-stroke-width": 3 } });
     }
     E.mark = function (whole, cut) {
       var put = function (m, id, fs) { var s = m.getSource(id); if (s) s.setData({ type: "FeatureCollection", features: fs.map(function (f) { return { type: "Feature", properties: {}, geometry: f.geometry }; }) }); };

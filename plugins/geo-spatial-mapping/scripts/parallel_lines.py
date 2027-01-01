@@ -9,8 +9,8 @@ that point, so a trunk of k lines becomes k strands, one line width apart (`para
 How: each line is sampled every half millimetre of the page. At each sample the lines within `parallel_tolerance` (page millimetres; default
 0.75 of the line width plus 0.4 mm) that also run the same way (within 35 degrees: a line that crosses is not sharing) are its companions. The
 strands are ordered by the layer's category order, the same order on every trunk, so a line keeps its side as companions join and leave; the
-side is taken against a canonical direction (pointing east, or north when the trunk runs exactly north-south), so two lines drawn in opposite
-directions still agree which side is which. The sideways shift is smoothed over a few samples, so a junction is a short jog, not a step.
+side is taken against the way the whole shared stretch runs, the same for every line on it, so two lines drawn in opposite directions agree
+which side is which, and a trunk that bends about due north keeps its lines on their sides. The sideways shift is smoothed over a few samples, so a junction is a short jog, not a step.
 
 The shift is computed for the page (print, PNG, the slide): a web map keeps the true geometry, since one gap in metres cannot be one line width
 at every zoom. The legend, the data outputs and the provenance are unchanged; the methods note says the lines were drawn side by side.
@@ -38,11 +38,30 @@ def _parts(geom):
     return []
 
 
-def _canonical(tx: np.ndarray, ty: np.ndarray):
-    """Unit tangents flipped to point east (or north when exactly north-south): the same for two lines drawn in opposite directions."""
-    flip = (tx < -1e-12) | ((np.abs(tx) <= 1e-12) & (ty < 0))
-    s = np.where(flip, -1.0, 1.0)
-    return tx * s, ty * s
+class Sides:
+    """Which way a shared stretch runs, settled once: the first line along it gives the direction, and every other line, or another track of the same
+    one, is measured against that, whichever way it was drawn."""
+
+    def __init__(self, tol: float):
+        self.tol, self.runs = tol, []
+
+    def sign(self, xy: np.ndarray, tx: np.ndarray, ty: np.ndarray) -> float:
+        """1.0 when the stretch `xy` was drawn the settled way, -1.0 when against it."""
+        import shapely
+        from shapely.geometry import LineString
+        pts, agree = shapely.points(xy), 0.0
+        for run in self.runs:
+            near = np.where(shapely.distance(run, pts) <= self.tol)[0]
+            if len(near):
+                d = _local_dir(run, [pts[i] for i in near])
+                agree += float((d[:, 0] * tx[near] + d[:, 1] * ty[near]).sum())
+        if agree == 0.0:
+            dx, dy = xy[-1] - xy[0]
+            agree = dx + dy / 3 or dy or 1.0                # east, or north where it runs nearly north-south
+        s = 1.0 if agree > 0 else -1.0
+        if len(xy) > 1:
+            self.runs.append(LineString(xy if s > 0 else xy[::-1]))
+        return s
 
 
 def _tangents(xy: np.ndarray):
@@ -86,6 +105,7 @@ def offset(gdf, field: str, order: list, unit_per_mm: float, width_mm: float, ga
     cos_par = math.cos(math.radians(PARALLEL_DEG))
     shared_mm = 0.0
     max_k = 1
+    sides = Sides(1.5 * tol)
     new = []
     for _, row in gdf.iterrows():
         me = row[field]
@@ -96,7 +116,7 @@ def offset(gdf, field: str, order: list, unit_per_mm: float, width_mm: float, ga
                 continue
             dense = shapely.segmentize(part, step)
             xy = np.asarray(dense.coords)[:, :2]
-            tx, ty = _canonical(*_tangents(xy))
+            tx, ty = _tangents(xy)
             pts = [Point(x, y) for x, y in xy]
             members = [[me] for _ in pts]
             for v in others:
@@ -116,12 +136,16 @@ def offset(gdf, field: str, order: list, unit_per_mm: float, width_mm: float, ga
                     m_sorted = sorted(m, key=lambda x: (rank.get(x, 10 ** 6), str(x)))
                     shift[i] = (m_sorted.index(me) - (k - 1) / 2.0) * spacing
                     max_k = max(max_k, k)
+            shared = np.array([len(m) > 1 for m in members])
+            edges = np.flatnonzero(np.diff(np.concatenate([[0], shared.astype(int), [0]])))
+            for i0, i1 in zip(edges[::2], edges[1::2], strict=True):
+                shift[i0:i1] *= sides.sign(xy[i0:i1], tx[i0:i1], ty[i0:i1])
             if len(shift) >= SMOOTH:
                 ker = np.ones(SMOOTH) / SMOOTH
                 padded = np.concatenate([np.full(SMOOTH // 2, shift[0]), shift, np.full(SMOOTH // 2, shift[-1])])
                 shift = np.convolve(padded, ker, mode="valid")[:len(xy)]
             shared_mm += float(np.count_nonzero(np.abs(shift) > 1e-9)) * SAMPLE_MM
-            nx, ny = -ty, tx                                  # the left of the canonical direction
+            nx, ny = -ty, tx                                  # the left of the way the line was drawn
             moved = np.column_stack([xy[:, 0] + nx * shift, xy[:, 1] + ny * shift])
             parts_out.append(LineString(moved))
         new.append(MultiLineString(parts_out) if len(parts_out) > 1 else (parts_out[0] if parts_out else row.geometry))

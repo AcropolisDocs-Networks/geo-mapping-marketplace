@@ -22,7 +22,7 @@ import limits
 WEIGHT_RATIO = 0.6
 CONTEXT_CONTRAST_RELIEF = 2.6        # 1.19.0: the budget when a relief is drawn under the map
 CONTEXT_CONTRAST_MAX = 1.8
-POINT_MIN_MM = 1.4
+POINT_MIN_MM = limits.get("point_seen_min_mm")
 OVERLAP_MAX = 0.15
 SEQ_SPAN_MIN = 50.0
 SMALL_SYMBOL_MM = 3.0

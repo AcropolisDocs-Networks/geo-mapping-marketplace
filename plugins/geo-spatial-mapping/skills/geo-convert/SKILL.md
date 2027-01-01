@@ -45,6 +45,7 @@ python3 "$GMAP_ROOT/scripts/modules.py" read file-format-notes        # any modu
 | Dissolve | `--dissolve FIELD --agg pop:sum,area:mean` |
 | Simplify | `--simplify TOL` (units of the output CRS; the tolerance is disclosed) |
 | Merge | several sources: reprojected to the first source's CRS, attributes unioned |
+| Merge, keeping where each row came from | several sources with `--source-field FIELD` (the field holds each source's file name) |
 | Split | `--split-by FIELD` (layers in a GeoPackage, files for other formats) |
 | Repair | `--repair` makes invalid polygons valid (`make_valid`) and reports the area that changed; the fix for MAP-DATA-002 |
 | CSV columns | `--lat-col`, `--lon-col` or `--wkt-col`; the delimiter (comma, semicolon, tab, pipe) is sniffed, and coordinates written as degrees-minutes-seconds (`33°25'12"N`) are read |

@@ -35,6 +35,7 @@ import datetime as dt
 import io
 import json
 import math
+import re
 import struct
 import sys
 import zipfile
@@ -500,14 +501,15 @@ def _terminal_pairs(f: "Feed", rows: list, notes: list) -> None:
     for (rid, _dir), seq in longest.items():
         if seq and (rid not in by_route or len(seq) > len(by_route[rid])):
             by_route[rid] = seq
-    pairs = set()
+    pairs, said = set(), station_names(stops)
+    say = lambda x: said.get((stops.get(x) or {}).get("parent_station") or x) or said.get(x) or _place(stops, x)      # noqa: E731
     for r in rows:
         seq = by_route.get(r["route_id"])
         if not seq:
             r["terminal_a"] = r["terminal_b"] = r["route_pair"] = None
             continue
-        a, b = _place(stops, seq[0]), _place(stops, seq[-1])
-        r["_places"] = [_place(stops, x) for x in seq]          # 1.15.0: the route's stops by station, for the operating-route grouping
+        a, b = say(seq[0]), say(seq[-1])
+        r["_places"] = [say(x) for x in seq]          # 1.15.0: the route's stops by station, for the operating-route grouping
         r["terminal_a"], r["terminal_b"] = a, b
         r["route_pair"] = " – ".join(sorted({a, b}, key=str.casefold)) if a != b else a
         pairs.add(r["route_pair"])
@@ -672,6 +674,52 @@ def _shapes_layer(f: Feed, mode: str | None, notes: list):
     return rows, geoms
 
 
+GENERIC = re.compile(r"^(?:metro |métro |subway |light rail |train )?(?:station|gare|estación|estação|stazione|bahnhof)\s+(?:de |du |des |d['’] ?)?(?=\S)", re.I)
+
+
+VOWELS = set("AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜ")
+SMALL = {"de", "du", "des", "la", "le", "les", "di", "da", "do", "dos", "del", "et", "y", "e", "of", "the", "and", "at", "von", "van", "am", "an", "der"}
+
+
+def quiet(name: str) -> str:
+    """A name all in capitals, or all but its small words, written with a capital first: "CHAMPS-DE-MARS" is Champs-de-Mars. Roman numerals, letters
+    alone and short words no one says as one (OACI, STM) stay, and so does a name that is written out beside its letters (Berri-UQAM)."""
+    def word(m):
+        w = m.group(0)
+        if w != w.upper() or re.fullmatch(r"[IVX]+", w):
+            return w
+        v = sum(c in VOWELS for c in w)
+        if len(w) == 1:
+            return w.lower() if m.start() and w in "LD" and name[m.end():m.end() + 1] in ("'", "’") else w
+        if w.lower() in SMALL:
+            return w.lower() if m.start() else w.capitalize()
+        return w if len(w) in (3, 4) and (v == 0 or v > len(w) / 2) else w.capitalize()
+    words = [w for w in re.findall(r"[^\W\d_]+", name) if len(w) > 3]
+    return re.sub(r"[^\W\d_]+", word, name) if words and all(w == w.upper() for w in words) else name
+
+
+def station_names(stops: dict) -> dict:
+    """{stop_id: the name a map writes} for the stations of a feed: written as its own platforms write it where the station's is all capitals
+    ("STATION BERRI-UQAM", whose platforms say "Station Berri-UQAM"), without the word every one of them starts with."""
+    kids: dict = {}
+    for s in stops.values():
+        if s.get("parent_station") and str(s.get("stop_name") or "").strip():
+            kids.setdefault(s["parent_station"], []).append(str(s["stop_name"]).strip())
+    out = {}
+    for sid, s in stops.items():
+        own = str(s.get("stop_name") or "").strip()
+        if own and own == own.upper() and own != own.lower():
+            own = next((k for k in kids.get(sid, ()) if k.upper() == own and k != own), own)
+        out[sid] = own
+    mixed = sum(n != n.upper() for n in out.values()) > len(out) / 2
+    heads = [m.group(0) for sid, n in out.items() if str(stops[sid].get("location_type") or "0") == "1" and (m := re.match(r"\S+\s+", n))]
+    n1 = sum(str(s.get("location_type") or "0") == "1" for s in stops.values())
+    for h in {h.lower() for h in heads}:
+        if n1 >= 3 and GENERIC.match(h + "x") and sum(x.lower() == h for x in heads) >= 0.8 * n1:
+            out = {sid: (n[len(h):].strip() or n) if n.lower().startswith(h) else n for sid, n in out.items()}
+    return {sid: quiet(n) for sid, n in out.items()} if mixed else out     # a few names shouted among the others are written like the others
+
+
 def _stop_layer(f: Feed, kind: str, mode: str | None, notes: list):
     from shapely.geometry import Point
     routes = f.routes()
@@ -687,6 +735,7 @@ def _stop_layer(f: Feed, kind: str, mode: str | None, notes: list):
         if s.get("parent_station"):
             station_routes[s["parent_station"]] |= rids
     rows, geoms, bad = [], [], 0
+    said = station_names(stops) if kind == "stations" else {}
     for sid, s in stops.items():
         lt = s.get("location_type") or "0"
         if kind == "stations" and not (lt == "1" or (lt == "0" and not s.get("parent_station"))):
@@ -718,7 +767,7 @@ def _stop_layer(f: Feed, kind: str, mode: str | None, notes: list):
         if mode:                                       # list only the routes of the mode asked for (the bus bridge is not a Link line)
             names = [_route_name(routes[x]) for x in rids if x in routes and routes[x]["mode"] == mode]
             rids = [x for x in rids if x in routes and routes[x]["mode"] == mode]
-        rows.append({"stop_id": sid, "stop_name": s.get("stop_name", ""), "stop_code": s.get("stop_code", ""),
+        rows.append({"stop_id": sid, "stop_name": s.get("stop_name", ""), **({"station_name": said.get(sid) or s.get("stop_name", "")} if kind == "stations" else {}), "stop_code": s.get("stop_code", ""),
                      "location_type": int(lt) if lt.isdigit() else 0, "parent_station": s.get("parent_station", ""),
                      "routes": "; ".join(dict.fromkeys(names)), "route_ids": "; ".join(rids), "modes": "; ".join(rmodes),
                      "n_routes": len(set(names)), "wheelchair_boarding": s.get("wheelchair_boarding", ""), "zone_id": s.get("zone_id", ""),

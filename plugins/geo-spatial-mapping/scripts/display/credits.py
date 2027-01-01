@@ -122,10 +122,16 @@ def _words(x) -> set[str]:
             for w in re.findall(r"[^\W_]+", str(x or "").lower().replace("©", " "), flags=re.UNICODE)} - _COMMON
 
 
+GENERIC = {"file", "files", "data", "dataset", "datasets", "layer", "layers"}
+
+
 def said_in(a, b) -> bool:
     """Whether credit `a` adds no word to credit `b` ("OpenStreetMap" beside "© OpenStreetMap contributors, ODbL 1.0"); a word `b` gives as the
     initials of its own words counts ("HRSL" for High Resolution Settlement Layer)."""
     wa, wb = _words(a), _words(b)
+    plain = wa - GENERIC
+    if len(plain) > 1 and plain <= wb:
+        return True                                        # "Cartographic Boundary Files" beside "cartographic boundary tracts 2025"
     left = {w for w in wa - wb if not (len(w) >= 3 and _initials(w, str(b)))}
     return bool(wa) and not left
 

@@ -95,7 +95,8 @@ WORLD_OPEN_LAT = (-58.0, 76.0)     # 5.25.7: the latitudes a world page opens on
 
 
 def time_start(v, labels, starts=None) -> int | None:
-    """5.25.1 (run 14 item 40): where the time slider opens. `last` (the whole network, what a growth story ends on), `first` (default), a
+    """Where the time slider opens. `last` (the whole network, what a growth story ends on), `first` (default; `last` where the
+    periods add up and nothing plays by itself: the page opened on the first year of a whole record), a
     period's label or value (2013), the date a period starts on or holds, or an index. A value outside the periods opens on the nearest end;
     None when the words name no period."""
     n = len(labels or [])
@@ -343,9 +344,10 @@ def popup_fields(l, label_field: str | None) -> dict:
     # the field it classes is already listed (it said the same thing twice)
     given = pop.get("labels") if isinstance(pop.get("labels"), dict) else {}
     lib = column_labels_of(l)
-    labels = {c: str(given.get(c) or lib.get(c) or field_label(c)) for c in fields}
     cl = l.spec.get("classification") or {}
     cf = cl.get("field") or l.value_field
+    keyed = {cf: (l.spec.get("legend") or {}).get("title")} if isinstance(l.spec.get("legend"), dict) else {}       # the key's words for the value it keys: "Minutes saved", not "Walk min saved"
+    labels = {c: str(given.get(c) or lib.get(c) or keyed.get(c) or field_label(c)) for c in fields}
     # 5.25.17 (run 24, item 72): a map of reports per 1,000 square miles opened a county on its reports and its area, and never on the number that
     # colours it; the divided value, a column no author can name, comes first, under the key's own title
     if (cl.get("normalize") or cl.get("denominator") or cl.get("per")) and l.value_field in cols and l.value_field not in fields and l.value_field != title:
@@ -353,7 +355,7 @@ def popup_fields(l, label_field: str | None) -> dict:
         labels[l.value_field] = str(given.get(l.value_field) or l.title)
         cf = l.value_field
     out = {"fields": fields, "title": title, "labels": labels, "classRow": not (cf and cf in (*fields, title)),
-           "classLabel": str(given.get(cf) or lib.get(cf) or field_label(cf)) if cf and cf in cols else ""}      # 5.29.0 (first pass 26-53, 47-34): never "Class"
+           "classLabel": str(given.get(cf) or lib.get(cf) or keyed.get(cf) or field_label(cf)) if cf and cf in cols else ""}      # 5.29.0 (first pass 26-53, 47-34): never "Class"
     if heading:
         out.update({"heading": heading, "title": None, "parts": inside})
     if cf in fields and cf != out["title"]:
@@ -485,6 +487,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
     if l.role == "context" and getattr(l, "context_kind", None) == "roads":
         import context_names
         road_cols = [c for c in context_names.NAME_COLS if c in gdf.columns]
+        i_names = context_names.interstates(gdf)
     feats = []
     cols = {c: gdf[c].tolist() for c in keep if c in gdf.columns}
     shown = set(pop["fields"]) - {time_field, label_field} - set(extra_fields or [])      # 5.21.4: the popup's fields, rounded for reading
@@ -508,7 +511,7 @@ def layer_collection(plan, l, label_field: str | None, px: dict, time_field: str
             del props[LABEL_COL]
         for c in road_cols:
             if c in props:
-                props[c] = context_names._name({c: cols[c][i]}, [c]) or props[c]
+                props[c] = (i_names[i] if c == "name" else None) or context_names._name({c: cols[c][i]}, [c]) or props[c]
         ci = int(assigned[i]) if l.cls is not None and assigned is not None and i < len(assigned) else None
         look = looks.get(("rest", ci) if hl is not None and not hl[i] else ci, looks.get(ci, {}))
         if look is None:
@@ -858,7 +861,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                 ln = max(g.geoms, key=lambda q: q.length) if hasattr(g, "geoms") else g
                 if ln.geom_type != "LineString":
                     continue
-                p = ln.interpolate(0.5, normalized=True)
+                p = page_names.clear_spot(plan, page_names.spots_along(ln), str(rivers["name"].iloc[i]), fit or 0)
                 nm = dn.river_name(str(rivers["name"].iloc[i]), p.x, p.y)
                 if said_ and said_ & {dn.key(nm), dn.key(rivers["name"].iloc[i])}:
                     continue
@@ -900,6 +903,7 @@ def _names_collection(plan, bbox, fit, max_zoom, cfg, stats, tier_first, tier_de
                     # smaller than its own name waits until the page is closer
                     wide = max(len(w_) for w_ in str(adm[name_col].iloc[i]).split()) * limits.get("page_admin_letter_px")
                     z_ = max(z_, round(math.log2(wide / limits.get("country_name_cross_max") * 360 / (256 * max(g.bounds[2] - g.bounds[0], 1e-6))), 1))
+                p = page_names.clear_spot(plan, page_names.spots_in(g, p), str(adm[name_col].iloc[i]), max(float(fit or 0), z_), g)
                 feats.append(feat(p.x, p.y, str(adm[name_col].iloc[i]).upper(), "admin", z_, 2e6 + g.area, "admin", ADMIN_NAME_ZOOM[1]))
                 stats["admin"] += 1
     feats.sort(key=lambda f: -f["properties"]["prio"])
@@ -2366,8 +2370,8 @@ def _page_engine_view(base_defs, cfg, collections, compare_cfg, ctl, defs, findi
                           "webmap.initial_view: {mode: bbox} sets another")
     # 5.24.0 (audit PS-12): the page's own room, stated in policy.yaml. 5.29.0: a box asked for has none of its own (the page keeps a hair for its edge)
     pad_pct = min(framing.padding(spec, _policy.default_of("webmap.padding_pct") or 6), 100.0)
-    w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    mb = list(gk.held((bbox[0] - w, bbox[1] - h, bbox[2] + w, bbox[3] + h), 85.0))
+    h = bbox[3] - bbox[1]
+    mb = page_frame.move_within(bbox)
     for d in live_defs:                              # a live WFS is read once, for the area the page can show
         if d["live"] == "wfs":
             d["url"] = d["url"].replace("{bbox}", urllib.parse.quote(wlv.bbox_text(mb), safe=",:"))
@@ -2457,7 +2461,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
     # ---- names: place, water and admin names as text labels, tiered by zoom, and feature labels for the layers the spec labels
     names_col, names_stats = names_collection(plan, bbox, fit, max_zoom)
     page_names.join(plan, cfg, names_col, names_stats, label_by_layer, fit, findings, bbox, max_zoom)
-    notes += [n for n in plan.notes if n not in notes]              # what the layers said while they were packed (a windowed layer)
+    notes += [n for n in plan.notes if n not in notes and SHEET_ONLY not in n]              # what the layers said while they were packed (a windowed layer)
     names_on = bool(names_stats.get("on")) and bool(names_col["features"])
     if names_stats.get("script_fallback"):                   # 1.5.0: the page's glyphs are Inter's; such names are in English here
         sc_ = sorted(names_stats.pop("script_fallback"))
@@ -2479,6 +2483,7 @@ def _page_names_tiles(base_defs, bbox, bdefs, blocks, brecs, cfg, collections, c
         notes.append(names_stats.pop("towns_note"))
     feature_labels = [{"layer": l.id, "field": label_by_layer[l.id], **({"along": True} if l.kind == "line" else {})} for l in plan.layers
                       if l.kind in ("point", "line", "polygon") and label_by_layer.get(l.id) and label_by_layer[l.id] in l.gdf.columns]
+    page_names.keep_off_lines(plan, feature_labels)
     if engine != "maplibre":                              # 5.25.15 (run 22, item 66): the Leaflet page reads the ink on the area itself
         for fl in feature_labels:
             if any(l.id == fl["layer"] and l.kind == "polygon" for l in plan.layers) and collections.get(fl["layer"]):
@@ -2789,6 +2794,7 @@ def label_inks(col: dict, t: dict, place: str | None = None, opacity: float = 1.
 
 
 NAME_LETTER_PX = limits.get("page_name_letter_px")     # a letter of a page's name, on average
+SHEET_ONLY = "crossed one of the map's own lines"      # what the sheet left out of its names: the page draws its own, and lets them through as it is zoomed
 NAME_SPOTS = limits.get("page_name_spots")             # the points along a name where the ground under it is read
 
 
@@ -2818,7 +2824,8 @@ def names_on_fills(names: dict, cols: list, muted: str, t: dict, *, water: str |
             ground = under[int(max(hit))][1] if len(hit) else picture_ground.darker(pictures or [], at.x, at.y, own, t["land"])
             inks.append(dn.ink(ground, own, t)[0] if ground else own)
         got = max(dict.fromkeys(inks), key=inks.count)
-        return inks[0] if got == own and got != t["label"] else got                                 # a quiet grey is lost sooner than the label ink
+        # a quiet grey is lost sooner than the label ink, which is read on its light halo over a few small dark areas too
+        return t["label"] if got == own != t["label"] and any(i != own for i in inks) else got
     for f in feats:
         own = {"admin": muted, "country": muted, "water": water or t["label"]}.get(f["properties"].get("tier"), muted if f["properties"].get("out") else t["label"])
         x, y = f["geometry"]["coordinates"][:2]
@@ -3131,7 +3138,7 @@ def _page_document(audience, base_defs, bd, cfg, clusters, collections, compare_
                   self_fetch=any(b.get("beside") for b in base_defs))
     robots = '<meta name="robots" content="noindex,nofollow">' if (cfd.layers(plan, "page_indexable") or audience in ("internal",)) else ""
     view_js, frame_js, page_js = (asset_web(n) for n in ("view.js", "frame.js", "page.js"))
-    view_js += "\n" + asset_web("find.js")                       # both are read before the engine: the opening view, the search and the clicks
+    view_js += "\n" + asset_web("sides.js") + "\n" + asset_web("find.js")                       # both are read before the engine: the opening view, the search and the clicks
     leaflet_v, page_script_html = wl2.wanted(spec), None       # 5.23.0 (TODO: Leaflet 2.0)
     if engine == "maplibre":
         lib_js, lib_css, pm_js = wml.vendor_text("maplibre-gl.js"), wml.vendor_text("maplibre-gl.css"), wml.vendor_text("pmtiles.js")
@@ -3271,7 +3278,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
     import page_frame                              # 5.22.0 (run day 7, item 19): rasters read for the page's view, see-through on its basemap
     with page_frame.reading():
         plan = mp.prepare(spec_path, mode=mode, brand=brand, template=template, spec_edit=edit, use_tiles=False, direct_labels=False, keep_hidden=True)
-    plan.notes = [x for x in plan.notes if not str(x).startswith("round map:")]      # the page draws the ground a round sheet leaves out
+    plan.notes = [x for x in plan.notes if not str(x).startswith("round map:") and SHEET_ONLY not in str(x)]      # the page draws the ground a round sheet leaves out
     plan.notes += _stc.page_camera(plan, spec_in)     # 5.23.0 (cold read of the golden cube): opens on the densest slice, from its side
     spec = plan.spec
     t = plan.tokens
@@ -3330,7 +3337,7 @@ def build_page(spec_path, *, brand: str | None = None, template: str | None = No
         if tp["labels"]:
             mode_t = tcfg.get("mode") or "period"
             time_cfg = {"labels": tp["labels"], "layers": sorted(time_layers), "mode": mode_t, "play": bool(tcfg.get("play", True)),
-                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": time_start(tcfg.get("start"), tp["labels"], tp.get("starts"))}
+                        "intervalMs": int(tcfg.get("interval_ms") or 1200), "field": next(iter(time_layers.values())), "start": time_start(tcfg.get("start") or ("last" if mode_t == "cumulative" and not tcfg.get("play") else None), tp["labels"], tp.get("starts"))}
             if time_cfg["start"] is None:
                 time_cfg["start"] = 0
                 findings.append(finding("MAP-WEB-022", "WARN", f"webmap.time.start '{tcfg.get('start')}' is none of the {len(tp['labels'])} periods, so the page opens on the first; "

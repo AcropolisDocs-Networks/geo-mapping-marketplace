@@ -79,9 +79,10 @@ def of_compare(plan) -> None:
         if not c.get("breaks") and str(c.get("method") or "auto").lower() == "auto":
             c = {**c, **classes.auto_classes(vals, explicit=c, tail_split=True)}
         method = str(c.get("method") or "manual")
+        form, breaks = cf.year_classes(c.get("format"), a.value_field, vals, c.get("breaks"))
         try:
-            res = cf.classify(vals, cf.ALIASES.get(method, method), int(c.get("classes") or classes.default_classes()), c.get("breaks"),
-                              cf.number_format(c.get("format")), rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
+            res = cf.classify(vals, cf.ALIASES.get(method, method), int(c.get("classes") or classes.default_classes()), breaks,
+                              cf.number_format(form), rounding=c.get("rounding", cf.DEFAULT_ROUNDING))
         except cf.ClassifyError as ex:
             plan.notes.append(f"layers '{a.id}' and '{b.id}': the two sides of the swipe keep their own classes ({ex})")
             continue

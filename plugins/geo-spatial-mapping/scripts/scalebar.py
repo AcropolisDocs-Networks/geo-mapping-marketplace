@@ -171,8 +171,8 @@ def scale_info(crs, bbox, frame_mm: float, *, units: str = "auto", rotation: flo
 import contextvars as _cv
 REGION_COUNTRIES: "_cv.ContextVar[list | None]" = _cv.ContextVar("gmap_region_countries", default=None)
 WORDS_UNITS: "_cv.ContextVar[str | None]" = _cv.ContextVar("gmap_words_units", default=None)
-_KM = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:km|kilomet(?:er|re)s?)\b(?!\s*[²2])", re.I)
-_MI = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:mi|miles?)\b(?!\s*[²2])", re.I)
+_KM = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:km|kilomet(?:er|re)s?)\b(?!\s*[²2]|\s*/|\s+(?:per|an)\b)", re.I)      # a speed is no distance: a note on walking at 4.5 km/h turned a map of Seattle to kilometres
+_MI = re.compile(r"(?<!per )\b\d[\d.,]*[\s-]*(?:mi|miles?)\b(?!\s*[²2]|\s*/|\s+(?:per|an)\b)", re.I)
 
 
 def words_units(spec: dict) -> str | None:

@@ -516,6 +516,15 @@ def hides_a_part(frame: Frame, geoms, rect: Rect, tree=None, share: float = HIDD
 POINT_MARK_MM = _limits.get("point_mark_half_mm")   # 5.29.0: the half width of a point's mark: a north arrow stood on a town whose centre lay just below it
 
 
+def cover_by(c: dict, name: str, geoms, over: float) -> float:
+    """The share of the data's cells the element `name` of a trial layout lies over, and more than `over` where it hides one of the map's
+    points: a dozen parks of Washington are no hundredth of four states' parks, and the subtitle lay on them."""
+    rect = c["placed"][name]["rect"]
+    share = covered_fraction(c["frame"], c["occ"], [rect])
+    pts = [g for g in geoms if g is not None and g.geom_type in ("Point", "MultiPoint")] if share <= over and geoms is not None else []
+    return max(share, over * 2) if pts and hides_a_part(c["frame"], pts, rect) else share
+
+
 def parts_hidden(frame: Frame, geoms, rect: Rect, tree=None, share: float = HIDDEN_PART_SHARE, most: int = 100) -> int:
     """How many whole pieces of the data a box on the sheet hides, counted up to `most` (hides_a_part)."""
     import shapely

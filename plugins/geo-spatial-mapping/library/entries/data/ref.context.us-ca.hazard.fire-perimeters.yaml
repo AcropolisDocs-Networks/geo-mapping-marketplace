@@ -1,0 +1,86 @@
+id: ref.context.us-ca.hazard.fire-perimeters
+type: context
+rev: 1
+status: active
+title: California wildfire perimeters by year
+summary: Mapped outlines of past wildfires in California with the year, the acres and the cause, from the state fire agency; 8,892 outlines from 2000 to
+  2025.
+tags:
+  geography:
+  - us-ca
+  level:
+  - site
+  domain:
+  - general
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - legal-boundary
+  - parcel-level
+  scale:
+  - state
+  - regional
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T2
+  license_class:
+  - restricted
+  quality:
+  - authoritative
+use_when:
+- 'Where California burned and when: one outline a fire, with its year (YEAR_) and acres (GIS_ACRES).'
+avoid_when:
+- 'Active fires: NASA FIRMS has the detections of the last hours.'
+- 'Counting small fires: only mapped ones are here, and older years hold fewer.'
+delivery:
+  mode: service
+  profile: calfire-frap
+  protocol: arcgis
+  layer: California_Historic_Fire_Perimeters/FeatureServer/0
+  max_record_count: 2000
+  geometry: polygon
+  columns:
+  - YEAR_
+  - FIRE_NAME
+  - GIS_ACRES
+  - CAUSE
+  - ALARM_DATE
+  - CONT_DATE
+  request: service_query.py fetch --profile calfire-frap --layer California_Historic_Fire_Perimeters/FeatureServer/0 --protocol arcgis --where "YEAR_ >=
+    2000"
+  note: 8,892 outlines since 2000, in pages of 2,000; dates are epoch milliseconds; some outlines cross themselves as served and are repaired on reading.
+source:
+  publisher: CAL FIRE, Fire and Resource Assessment Program
+  product: California Historical Fire Perimeters
+  url: https://services1.arcgis.com/jUJYIo9tSA7EHvfZ/arcgis/rest/services/California_Historic_Fire_Perimeters/FeatureServer/0
+url_verified_on: '2027-01-01'
+vintage:
+  current: through 2025
+  cadence: irregular
+license:
+  class: restricted
+  attribution_text: 'Fires: CAL FIRE (FRAP) and cooperating agencies.'
+  redistribute_ok: false
+  commercial_ok: true
+  bulk_ok: true
+  note: Given as is with no warranty; no limit on use is stated (item page read 2027-01-01).
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2027-01-01'
+  verify_by: '2028-01-01'
+  check:
+    kind: http_get
+    url: https://services1.arcgis.com/jUJYIo9tSA7EHvfZ/arcgis/rest/services/California_Historic_Fire_Perimeters/FeatureServer/0?f=json
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2027-01-01'
+    note: 'Added: the layer and its item page read on 2027-01-01 (8,892 outlines since 2000).'
+crs: EPSG:4326

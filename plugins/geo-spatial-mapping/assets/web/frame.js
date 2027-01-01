@@ -43,10 +43,17 @@
     on("gm-expand", "click", function () { setOpen(true); var t = $("gm-tab-" + (F.tab || "")); if (t) t.focus(); });
 
     // the map resizes once the panel has moved, keeping its centre in the visible map (setPadding/panBy where the panel lies over it)
-    var settleT = null;
+    // a view nobody has moved is fitted again when the map gets more or less room: with the panel folded away the map's south lay under the time control
+    var settleT = null, held = null;
+    function rest() { held = E.getView && E.getView(); }
+    function atRest() {
+      if (!held || cfg.story || mqTab.matches || mqPhone.matches) return false;
+      var v = E.getView();
+      return Math.abs(v.z - held.z) < 0.01 && Math.abs(v.lat - held.lat) < 1e-4 && Math.abs(v.lng - held.lng) < 1e-4 && !v.pitch;
+    }
     function settle(ms) {
       clearTimeout(settleT);
-      settleT = setTimeout(function () { if (E.resize) E.resize(); pad(); if (F.credits) F.credits(); layoutBottom(); }, ms || 0);
+      settleT = setTimeout(function () { var fit = atRest(); if (E.resize) E.resize(); pad(); if (fit) { E.resetView(); rest(); } if (F.credits) F.credits(); layoutBottom(); }, ms || 0);
     }
     function pad() {
       var p = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -591,7 +598,7 @@
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { measurePeek(); layoutBottom(); });
       requestAnimationFrame(function () { measurePeek(); settle(0); });
       // the first view fits the data into the map as the frame leaves it (the engine fitted it to the window before the frame settled)
-      if (!(x.hashState || {}).v && !cfg.story) { if (E.resize) E.resize(); E.resetView(); }
+      if (!(x.hashState || {}).v && !cfg.story) { if (E.resize) E.resize(); E.resetView(); rest(); }
       if (pb.autoplay && T && play) setTimeout(start, 600);
     };
     F.state = function () { return { p: hasPanel ? (F.open ? "1" : "0") : null, tab: F.tab }; };

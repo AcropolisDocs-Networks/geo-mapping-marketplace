@@ -1,6 +1,6 @@
 id: ref.infrastructure.us.road.tiger-all
 type: infrastructure
-rev: 1
+rev: 2
 status: active
 title: US all roads, by county (TIGER/Line)
 summary: 'Every road the Census Bureau holds in one county, local streets included, with its name and class (MTFCC): one file per county.'
@@ -31,6 +31,9 @@ delivery:
   format: Shapefile (zip)
   geometry: line
   url_template: https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_{county}_roads.zip
+  variant_kinds:
+    roads: https://www2.census.gov/geo/tiger/TIGER{year}/ROADS/tl_{year}_{county}_roads.zip
+  default_year: 2025
   variant_key: county
   variant_required: true
   service_route: 'the same areas as a service: the shipped tigerweb profile, layer Transportation/MapServer'
@@ -61,3 +64,6 @@ maintenance:
   - rev: 1
     date: '2026-11-25'
     note: 'New (5.2.0, open data portals P2.3). Fetched and read from the build workspace on 2026-11-25: Maricopa County (04013), 123,711 road segments, EPSG:4269.'
+  - rev: 2
+    date: '2027-01-01'
+    note: 'A variant names the year too (53033-2026); the 2026 county file of King County was read on 2027-01-01.'

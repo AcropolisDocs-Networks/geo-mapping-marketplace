@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import flow_look
+
 TYPES = ("chart-symbols", "coxcomb", "interpolated-surface", "isolines", "time-bands", "vector-field", "radial-flow", "network-flow", "flow-tree",
          "dasymetric")
 FLOW_TYPES = ("radial-flow", "network-flow", "flow-tree")
@@ -408,7 +410,7 @@ def isoline_extras(spec: dict) -> None:
         layers.insert(layers.index(ly), x)                # under the lines
 
 
-FLOW_END_KEYS = ("to_x", "to_y", "to_id", "layer", "id_field", "value", "top", "min_value")
+FLOW_END_KEYS = ("to_x", "to_y", "to_id", "layer", "id_field", "value", "top", "min_value", "to_label")
 
 
 def flow_ends(spec: dict) -> None:
@@ -525,6 +527,13 @@ def after_ops(layer: dict, provs) -> None:
             layer.setdefault("symbol", {}).setdefault("graduated", True)
             layer["symbol"].setdefault("nodes", False)          # a branch's or a route piece's ends are no stops
             note(p.get("legend_note"))
+    flow_look.settle(layer, provs)
+    p = _prov_of(provs, "network_nearest")
+    if p is not None:
+        far = str((p.get("params") or {}).get("field") or "walk_min")
+        layer.setdefault("value_field", far)
+        if layer["value_field"] == far and not layer.get("classification"):
+            layer["classification"] = {"method": "manual", "breaks": [0, *[float(b) for b in (p.get("params") or {}).get("bands") or (5, 10, 15)]]}
     flow_unit(layer, provs)
     p = _prov_of(provs, "flow_ends")
     if p is not None and p.get("which") == "destinations" and p.get("plural"):

@@ -1,0 +1,30 @@
+# Shipped service profile (read-only; see service_registry.py). Verified 2027-01-01 from the person's computer.
+profile: calfire-frap
+type: arcgis-rest
+base_url: https://services1.arcgis.com/jUJYIo9tSA7EHvfZ/arcgis/rest/services
+auth:
+  method: none
+network:
+  route: mcp
+  public: true
+limits:
+  max_features_per_request: 2000
+  server_max_features: 2000
+  max_concurrency: 1
+  timeout_s: 60
+  max_bytes: 50000000
+  max_total_features: 200000
+cors:
+  browser_ok: unknown
+  mixed_content_ok: false
+  checked_on: null
+license:
+  default: restricted
+  confidential: false
+  attribution: 'Fires: CAL FIRE (FRAP) and cooperating agencies.'
+host_visibility: shown
+host_confirmed_on: '2027-01-01'
+verified_on: '2027-01-01'
+notes: 'CAL FIRE, Fire and Resource Assessment Program: California_Historic_Fire_Perimeters/FeatureServer/0, 8,892 wildfire outlines since 2000 (YEAR_,
+  FIRE_NAME, GIS_ACRES, CAUSE). maxRecordCount 2000. Shipped with the plugin, read-only: a profile of the same name saved in the working folder overrides
+  it.'

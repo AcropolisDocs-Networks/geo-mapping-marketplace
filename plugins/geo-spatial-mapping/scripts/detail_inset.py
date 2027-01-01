@@ -114,6 +114,12 @@ def size(cfg: dict, box: tuple, legend_w: float | None = None) -> tuple[float, f
     return w_mm, round(w_mm * float(cfg.get("aspect") or shape), 2)
 
 
+def narrower(cfg: dict, drawn: float) -> str:
+    """What to say of an inset drawn narrower than the width asked for, '' where it has that width."""
+    asked = float(cfg.get("w_mm") or 0)
+    return f" ({asked:.0f} mm was asked for, and the sheet has no free place that wide)" if asked > float(drawn) + 1.0 else ""
+
+
 def marks_here(marks, wgs: list) -> dict:
     """The map's own marks that lie in the inset's window, ringed there too: a start ringed on the map stood unmarked in the closer look at it."""
     if not isinstance(marks, dict) or not marks.get("items"):

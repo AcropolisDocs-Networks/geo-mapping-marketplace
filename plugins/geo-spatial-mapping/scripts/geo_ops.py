@@ -38,6 +38,7 @@ sys.path.insert(0, str(HERE.parent / "lints"))
 import crs_engine as ce  # noqa: E402
 import geo_io  # noqa: E402
 import geom as gk  # noqa: E402
+import limits  # noqa: E402
 import ops_lint  # noqa: E402
 
 UNITS_M = {"m": 1.0, "km": 1000.0, "mi": 1609.344, "ft": 0.3048}
@@ -2216,8 +2217,9 @@ def _fit_grid(z, shape):
 
 
 def op_flow_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
-    """flow_lines {to_x, to_y | to_id + layer + id_field, value, bend, top, min_value}: each row's point is the origin; a curved line to
+    """flow_lines {to_x, to_y | to_id + layer + id_field, value, bend, top, min_value, to_label}: each row's point is the origin; a curved line to
     its destination (1.17.0, map type flow lines), bending to the right of travel. Columns kept, plus `flow` and `length_km`."""
+    import flow_look
     import geopandas as gpd
     import thematic as tm
     _require_crs(gdf, "flow_lines")
@@ -2275,9 +2277,10 @@ def op_flow_lines(gdf, p: dict, ctx: Ctx) -> OpResult:
     dropped = int(len(gdf) - len(out))
     find = [{"id": "MAP-OPS-013", "severity": "INFO", "message": f"flow_lines: {len(out)} curved line(s) bending to the right of travel; draw them with "
              "symbol: {graduated: true} on value_field: flow so the width shows the volume" + (f"; {dropped} row(s) left out (no destination, under min_value "
-             "or past top)" if dropped else "")}]
+             "or past top)" if dropped else "") +
+             ("; they end at one place: to_label names it on the map" if not p.get("to_label") and flow_look.sides(gdf, dx, dy)[1] == 1 else "")}]
     return OpResult(out, [f"{len(out)} flow line(s) from {len(gdf)} row(s), measured in {crs} (bend {bend:g} of the chord)."], find,
-                    _prov("flow_lines", p, len(gdf), len(out), crs, dropped=dropped))
+                    _prov("flow_lines", p, len(gdf), len(out), crs, dropped=dropped, **flow_look.spread(gdf[keep], dx[keep], dy[keep], vals[keep])))
 
 
 # ---------------------------------------------------------------------------------------------------------------- 3.4.0: walk along a network
@@ -2433,10 +2436,25 @@ def _walk_minutes(left, sites, crs, speed_ms: float, snap_m: float, tol: float, 
     return out, snapped, total
 
 
+NEAR_SNAP_M = tuple(limits.get(k) * 1000 for k in ("network_site_snap_km", "network_site_snap_far_km"))
+
+
+def _snap_reach(left, sites, asked, snap_m: float, tol: float, entry: str, spacing: float) -> tuple[float, str]:
+    """(how far a site may stand from the network, what to say of it). A station's point is its platforms', some way from the nearest street's vertex: at the
+    plain reach ten of twelve were left out. Where nobody gave a reach and the plain one leaves out half the sites or more, the far one is taken."""
+    if asked is not None or not len(sites):
+        return snap_m, ""
+    got = _walk_minutes(left, sites, left.crs, 1.0, snap_m, tol, entry, spacing)[1]
+    if got > len(sites) / 2:
+        return snap_m, ""
+    return NEAR_SNAP_M[1], (f"{len(sites) - got} of {len(sites)} sites stand farther than {_fmt(snap_m)} m from a vertex of the network, so they were joined to it from up "
+                            f"to {_fmt(NEAR_SNAP_M[1])} m (snap_m sets the reach)")
+
+
 def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     """network_nearest {sites, speed_kmh: 4.5, snap_m: 25, bands: [5, 10, 15], field: walk_min, compare}: the walk along this line layer to the
     nearest of `sites` (multi-source Dijkstra on the lines' shared vertices, offline, any number of sites),
-    in minutes per line, with a band label; `compare` (a second sites layer) adds the minutes with both and `changed` where the band moves."""
+    in minutes per line, with a band label; `compare` (a second sites layer) adds the minutes with both, `{field}_saved` and `changed` where the band moves."""
     import numpy as np
     _require_crs(gdf, "network_nearest")
     sname = p.get("sites") or p.get("layer")
@@ -2444,7 +2462,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     speed = float(p.get("speed_kmh", 4.5))
     if speed <= 0:
         raise OpsError("network_nearest: speed_kmh must be above 0")
-    snap_m = to_metres(p.get("snap_m", 25), "m", "snap_m")[0]
+    snap_m = to_metres(p.get("snap_m", NEAR_SNAP_M[0]), "m", "snap_m")[0]
     tol = float(p.get("join_m", 0.05))
     bands = [float(b) for b in (p.get("bands") or [5, 10, 15])]
     field = str(p.get("field") or "walk_min")
@@ -2456,6 +2474,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
         raise OpsError("network_nearest runs on a line layer (streets, footways)")
     crs, why = measure_crs(gdf, "distance", [sites], ctx=ctx)
     left = _in_measure(gdf, crs).reset_index(drop=True)
+    snap_m, reach = _snap_reach(left, _in_measure(sites, crs), p.get("snap_m"), snap_m, tol, entry, spacing)
     sp = speed / 3.6
     split = str(p.get("split") or "").lower() in ("segments", "true", "yes", "1")
     if split:
@@ -2489,6 +2508,7 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
     notes = [f"Walk along '{ctx.layer_id or 'this layer'}' to the nearest of {snapped} of {total} '{sname}' site(s) (snapped within "
              f"{_fmt(snap_m)} m) at {speed:g} km/h, measured in {crs} ({why}): `{field}` and `{field}_band`; share of length by band: "
              + ", ".join(f"{k} {v:.1%}" for k, v in share.items())]
+    notes += [reach] if reach else []
     findings = []
     if snapped < total:
         findings.append({"id": "MAP-OPS-016", "severity": "WARN", "message": f"network_nearest: {total - snapped} of {total} site(s) are farther than "
@@ -2511,12 +2531,14 @@ def op_network_nearest(gdf, p: dict, ctx: Ctx) -> OpResult:
             m2, sn2, t2 = _walk_minutes(left, allsites, crs, sp, snap_m, tol, entry, spacing)
         out[f"{field}_before"] = out[field]
         out[field] = np.where(np.isfinite(m2), np.round(m2, 2), np.nan)
+        out[f"{field}_saved"] = np.round(out[f"{field}_before"] - out[field], 2)
         out[f"{field}_band_before"] = out[f"{field}_band"]
         out[f"{field}_band"] = [band(m) for m in m2]
         out["changed"] = out[f"{field}_band"] != out[f"{field}_band_before"]
         share2 = {lab: round(float(lengths[np.array([band(m) == lab for m in m2])].sum()) / (float(lengths[np.isfinite(m2)].sum()) or 1.0), 4) for lab in share}
         extra.update(share_by_band_before=share, share_by_band=share2, compare=cname)
         notes.append(f"What-if with '{cname}' as well ({sn2} of {t2} sites): `{field}` is the walk with both, `{field}_before` without, "
+                     f"`{field}_saved` the minutes the new site saves (map that, with a filter above 0, for what it changes), "
                      f"`changed` marks {int(out['changed'].sum()):,} line(s) whose band moves; share of length by band: "
                      + ", ".join(f"{k} {v:.1%}" for k, v in share2.items()))
     area_sites = any(g is not None and g.geom_type in ("Polygon", "MultiPolygon") for g in sites.geometry.values)

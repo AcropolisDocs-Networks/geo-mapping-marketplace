@@ -254,7 +254,7 @@ def pick_vector(items: list[dict], bbox, cap_mb: float | None = None, max_files:
     for g in order:                                     # one file a unit: the latest publication when a unit is listed twice
         seen: dict = {}
         for i in g:
-            k = tuple(round(v, 3) for v in i["box"])
+            k = i["url"] if i.get("found_by") else tuple(round(v, 3) for v in i["box"])      # the bucket's listing gives no box of a file
             if k not in seen or i["published"] > seen[k]["published"]:
                 seen[k] = i
         newest.append(sorted(seen.values(), key=lambda i: i["url"]))
@@ -279,7 +279,19 @@ def pick_raster(items: list[dict], bbox) -> list[dict]:
 
 def plan(spec, bbox, http=None, cap_mb: float | None = None, focus=None) -> dict:
     s, b = spec_of(spec), _box(bbox)
-    items = products(s, b, http)
+    said = None
+    try:
+        items = products(s, b, http)
+    except TNMError as ex:
+        if s["kind"] != "vector":
+            raise
+        try:
+            items = vector_files_from_bucket(s, b, http, focus)
+        except Exception:  # noqa: BLE001 - the bucket out of reach too: the products API's own refusal is the one to say
+            raise ex from None
+        if not items:
+            raise
+        said = f"the products API did not answer ({str(ex)[:120]}); the files were found in The National Map's public bucket, one a {items[0]['extent']}"
     cap = float(cap_mb or s.get("cap_mb") or DEFAULT_CAP_MB)
     if s["kind"] == "raster":
         take = pick_raster(items, b)
@@ -297,7 +309,7 @@ def plan(spec, bbox, http=None, cap_mb: float | None = None, focus=None) -> dict
     if s["kind"] != "list" and not take:
         refusal = f"USGS has staged no {s['dataset']} product ({s['format']}) over this window"
     return {"dataset": s["dataset"], "format": s["format"], "kind": s["kind"], "window_wgs84": list(b), "listed": len(items), "take": take, "cost": cost,
-            "cap_mb": cap, "refusal": refusal, "hosts": ["tnmaccess.nationalmap.gov", *FILE_HOSTS]}
+            "cap_mb": cap, "refusal": refusal, "hosts": ["tnmaccess.nationalmap.gov", *FILE_HOSTS], **({"note": said} if said else {})}
 
 
 def _file_ok(url: str) -> None:
@@ -323,8 +335,8 @@ _ABBR = {"Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "Ca
          "Puerto Rico": "PR"}
 
 
-def _bucket_list(prefix: str, http=None, delimiter: str | None = None) -> tuple[list[str], list[tuple[str, str]]]:
-    """The bucket's listing under a prefix: ([sub-prefixes], [(key, last modified)]), every page."""
+def _bucket_list(prefix: str, http=None, delimiter: str | None = None, sizes: bool = False) -> tuple[list[str], list[tuple]]:
+    """The bucket's listing under a prefix: ([sub-prefixes], [(key, last modified)]), every page; `sizes` adds each file's bytes."""
     import urllib.parse as up
     h, prefixes, keys, token = _http(http), [], [], None
     for _ in range(50):
@@ -336,12 +348,40 @@ def _bucket_list(prefix: str, http=None, delimiter: str | None = None) -> tuple[
         r = h.get(BUCKET + "?" + up.urlencode(q), expect="any")
         t = r.content.decode("utf-8", "replace") if isinstance(r.content, bytes) else str(r.content)
         prefixes += re.findall(r"<CommonPrefixes><Prefix>([^<]+)</Prefix>", t)
-        keys += re.findall(r"<Key>([^<]+)</Key>.*?<LastModified>([^<]+)</LastModified>", t, flags=re.S)
+        keys += re.findall(r"<Key>([^<]+)</Key>.*?<LastModified>([^<]+)</LastModified>" + (r".*?<Size>(\d+)</Size>" if sizes else ""), t, flags=re.S)
         m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", t)
         if not m:
             break
         token = m.group(1)
     return prefixes, keys
+
+
+# the public bucket's own file of each vector product: one a state, or one a hydrologic region
+BUCKET_FILES = {
+    "National Hydrography Dataset (NHD) Best Resolution": ("StagedProducts/Hydrography/NHD/State/GPKG/NHD_H_{state}_State_GPKG.zip", "State"),
+    "National Watershed Boundary Dataset (WBD)": ("StagedProducts/Hydrography/WBD/HU2/GPKG/WBD_{hu2}_HU2_GPKG.zip", "HU-2 Region"),
+    "National Structures Dataset (NSD)": ("StagedProducts/Struct/GPKG/STRUCT_{state}_State_GPKG.zip", "State"),
+    "National Transportation Dataset (NTD)": ("StagedProducts/Tran/GPKG/TRAN_{state}_State_GPKG.zip", "State"),
+    "National Boundary Dataset (NBD)": ("StagedProducts/GovtUnit/GPKG/GOVTUNIT_{state}_State_GPKG.zip", "State"),
+}
+
+
+def vector_files_from_bucket(s: dict, bbox, http=None, focus=None) -> list[dict]:
+    """A vector product's files over the window, found in the public bucket when the products API does not answer: the same files, whole states or
+    hydrologic regions where the API would also have offered a smaller unit."""
+    row = BUCKET_FILES.get(s["dataset"])
+    if not row:
+        return []
+    path, extent = row
+    b = _box(bbox)
+    units = hu2_over(b) if "{hu2}" in path else states_over(_box(focus) if focus is not None else b)
+    out = []
+    for u in units or []:
+        want = path.format(hu2=u, state=str(u).replace(" ", "_"))
+        found = _bucket_list(want, http, sizes=True)[1]
+        out += [{"title": f"{s['dataset']}, {u}", "url": BUCKET + k, "bytes": int(n), "format": s["format"], "published": mod[:10], "updated": mod[:10],
+                 "extent": extent, "box": list(b), "found_by": "bucket listing"} for k, mod, n in found if k == want]
+    return out
 
 
 def dem1m_tiles_from_bucket(bbox, http=None, states: list[str] | None = None) -> list[dict]:
@@ -424,7 +464,7 @@ def read_vector(spec, bbox, *, layer: str | None = None, http=None, cap_mb: floa
     if p["refusal"]:
         raise TNMError(p["refusal"], gc.EXIT_REFUSED)
     want = layer or s.get("layer")
-    parts, files, notes = [], [], []
+    parts, files, notes = [], [], [p["note"]] if p.get("note") else []
     for i in p["take"]:
         _file_ok(i["url"])
         z = cache_root() / Path(i["url"]).name

@@ -755,21 +755,22 @@
       var z = map.getZoom(), view = map.getContainer().getBoundingClientRect(), size = map.getSize(), taken = gmapView.over(map.getContainer());
       // 5.25.15 (run 22, item 64): a summit's name lay over the next summit's triangle; a point's label that would cover another point of its
       // layer goes to the left of its point, above it or below it, where it covers none
-      function clearSide(el, ll, b, pts) {
+      function clearSide(el, ll, b, pts, runs) {
         var p = map.latLngToContainerPoint(ll), w = b.right - b.left, h = b.bottom - b.top, gap = Math.max(4, b.left - p.x);
-        var at = [[0, 0], [p.x - gap - w - b.left, 0], [p.x - w / 2 - b.left, p.y - gap - h - b.top], [p.x - w / 2 - b.left, p.y + gap - b.top]];
+        var at = [[0, 0], [p.x - gap - w - b.left, 0], [p.x - w / 2 - b.left, p.y - gap - h - b.top], [p.x - w / 2 - b.left, p.y + gap - b.top]], over = runs && gmapSides.foreign(runs, p.x, p.y);
+        if (over) at.push([0, -0.7 * h], [0, 0.7 * h], [at[1][0], -0.7 * h], [at[1][0], 0.7 * h]);
         function shifted(o) { return { left: b.left + o[0], top: b.top + o[1], right: b.right + o[0], bottom: b.bottom + o[1] }; }
         for (var i = 0; i < at.length; i++) {
           var q = shifted(at[i]);
           var hit = pts.some(function (m) { return (Math.abs(m.x - p.x) > 1 || Math.abs(m.y - p.y) > 1) && m.x > q.left - 4 && m.x < q.right + 4 && m.y > q.top - 3 && m.y < q.bottom + 3; });
-          if (!hit && !taken.some(function (t) { return overlaps(q, t); })) {
+          if (!hit && !(over && over(q)) && !taken.some(function (t) { return overlaps(q, t); })) {
             var m0 = el._gmM || [0, 0];
             el.style.margin = i ? (m0[1] + at[i][1]).toFixed(0) + "px 0 0 " + (m0[0] + at[i][0]).toFixed(0) + "px" : "";
             return q;
           }
         }
         el.style.margin = "";
-        return b;
+        return over && over(b) ? null : b;                 // on a map of lines a name keeps off the lines its point is not on, or waits for a closer zoom
       }
       // an area's name that would lie on another name goes up, down or aside within its own area before it is left out: the small districts of a
       // city had none, and could be told only by matching colours
@@ -790,7 +791,7 @@
         }
         return b;
       }
-      function consider(el, measureEl, ll, show, whole, pts, shape) {
+      function consider(el, measureEl, ll, show, whole, pts, shape, runs) {
         if (!el) return;
         if (!show) { el.classList.add("gm-hidden"); return; }
         el.classList.remove("gm-hidden");
@@ -799,8 +800,8 @@
           var cs = getComputedStyle(el); el._gmM = [parseFloat(cs.marginLeft) || 0, parseFloat(cs.marginTop) || 0];     // Leaflet's own margin of a side label
         }
         var b = boxOf(measureEl || el, ll, view);
-        if (b && pts) b = clearSide(el, ll, b, pts);
-        else if (b && shape) b = within(el, ll, b, shape);
+        if (b && pts && !(b = clearSide(el, ll, b, pts, runs))) { el.classList.add("gm-hidden"); return; }
+        if (b && shape && !pts) b = within(el, ll, b, shape);
         if (!b || b.right < 0 || b.left > size.x || b.bottom < 0 || b.top > size.y) return;
         // 5.25.12 (run 19, issue 56-14): a place name cut by the map's edge read as a stray fragment ('end' of Gila Bend on a phone); a
         // name is shown whole or not at all
@@ -821,6 +822,8 @@
       Object.keys(labelled).forEach(function (lid) {
         var all = labelled[lid].filter(function (l) { return l.getLatLng && map.hasLayer(l); });
         var pts = all.length > 1 && all.length <= 400 ? all.map(function (l) { return map.latLngToContainerPoint(l.getLatLng()); }) : null;
+        var off = ((cfg.featureLabels || []).filter(function (f) { return f.layer === lid; })[0] || {}).off;
+        var runs = off && pts ? gmapSides.lines(data, off.filter(function (id) { return shown(id); }), null, function (c) { return map.latLngToContainerPoint([c[1], c[0]]); }, size.x, size.y) : null;
         labelled[lid].forEach(function (lyr) {
           var tt = lyr.getTooltip && lyr.getTooltip();
           var el = tt && tt.getElement && tt.getElement();
@@ -832,7 +835,7 @@
           // that place was written over a town
           var stands = lyr.getLatLng ? lyr.getLatLng() : (tt && tt.getLatLng && tt.getLatLng()) || lyr.getBounds().getCenter();
           var g = lyr.feature && lyr.feature.geometry, area = g && g.type.indexOf("Polygon") >= 0 ? g : null;
-          consider(el, null, stands, z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null, area);
+          consider(el, null, stands, z >= (cfg.labelZoom || 0) && map.hasLayer(lyr), true, lyr.getLatLng ? pts : null, area, runs);
           if (pts && el && el.classList.contains("gm-hidden") && lyr.getLatLng && map.hasLayer(lyr) && z >= (cfg.labelZoom || 0)) {
             var at0 = map.latLngToContainerPoint(stands); bare.push({ left: at0.x - BARE_PX, right: at0.x + BARE_PX, top: at0.y - BARE_PX, bottom: at0.y + BARE_PX });
           }
@@ -906,9 +909,9 @@
       if (markLayer) { map.removeLayer(markLayer); markLayer = null; }
       if (!whole.length && !cut.length) return;
       if (!map.getPane("gm-mark")) { var pn = map.createPane("gm-mark"); pn.style.zIndex = 590; pn.style.pointerEvents = "none"; }
-      var ring = function (f, ll) { return L.circleMarker(ll, { pane: "gm-mark", interactive: false, radius: 11, weight: 3, color: tk.emphasis, fill: false }); };
+      var ring = function (f, ll) { return L.circleMarker(ll, { pane: "gm-mark", interactive: false, radius: 11, weight: 3, color: tk.label, fill: false }); };
       var draw = function (o) { return L.geoJSON({ type: "FeatureCollection", features: whole }, { pane: "gm-mark", interactive: false, pointToLayer: ring, style: function (f) { return f.geometry.type === "Point" ? {} : o; } }); };
-      markLayer = L.layerGroup([draw({ fill: false, color: tk.legend_bg, weight: 6, opacity: 0.9, lineJoin: "round" }), draw({ fill: false, color: tk.emphasis, weight: 2.5, opacity: 1, lineJoin: "round" })]).addTo(map);
+      markLayer = L.layerGroup([draw({ fill: false, color: tk.legend_bg, weight: 6, opacity: 0.9, lineJoin: "round" }), draw({ fill: false, color: tk.label, weight: 2.5, opacity: 1, lineJoin: "round" })]).addTo(map);
     };
     // what a click means, the first the one meant: what the click hit, a dot or a line a few pixels off, then the areas from the top down, an area
     // drawn as an outline only last (it lies over everything inside it)

@@ -184,11 +184,11 @@ def check_006(plan) -> list[dict]:
 
 
 def _ringed(l, land: str) -> bool:
-    """5.23.0 (cold read of the golden schematic): a point drawn with an edge at least 0.5 mm wide that stands out from the land."""
+    """5.23.0 (cold read of the golden schematic): a point drawn with an edge wide enough to see that stands out from the land."""
     sym = getattr(l, "symbol", None) or {}
     edge = getattr(l, "stroke", None)
     try:
-        return float(sym.get("_stroke_mm") or 0) >= 0.5 and isinstance(edge, str) and edge.startswith("#") and cl.contrast(edge, land) >= DATA_ON_LAND_MIN
+        return float(sym.get("_stroke_mm") or 0) >= limits.get("point_ring_seen_mm") and isinstance(edge, str) and edge.startswith("#") and cl.contrast(edge, land) >= DATA_ON_LAND_MIN
     except (TypeError, ValueError):
         return False
 

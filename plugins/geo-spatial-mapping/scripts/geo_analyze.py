@@ -323,10 +323,11 @@ def analyze(op: str, src: str, out: str, *, other: str | None = None, layer: str
             layers[other_layer] = ro.gdf
         other_rows = len(ro.gdf)
         p.setdefault(OTHER_PARAM.get(op, "layer"), OTHER_ID)
-    if op in ("population_covered", "coverage_share") and p.get("within") and Path(str(p["within"])).expanduser().is_file():
-        area = Path(str(p["within"])).expanduser()             # a third file: only what lies inside its areas is counted
-        p["within"] = area.stem
-        layers[area.stem] = geo_io.read(str(area), crs_assume=crs_assume).gdf
+    third = {"population_covered": "within", "coverage_share": "within", "network_nearest": "compare"}.get(op)
+    if third and p.get(third) and Path(str(p[third])).expanduser().is_file():
+        more = Path(str(p[third])).expanduser()                # a third file: the areas only what lies inside is counted in, or the sites a what-if adds
+        p[third] = more.stem if more.stem not in layers else f"{more.stem}-2"
+        layers[p[third]] = geo_io.read(str(more), crs_assume=crs_assume).gdf
     fixed = geo_ops.fixed_ids([p])
     if fixed:
         in_findings = [x for x in in_findings if x["id"] not in fixed]           # the op's own finding replaces the input finding it fixes

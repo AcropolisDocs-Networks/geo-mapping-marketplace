@@ -58,6 +58,7 @@ import at_hand  # noqa: E402
 import budget  # noqa: E402
 import offers  # noqa: E402
 import compose_rules  # noqa: E402
+import compose_transit  # noqa: E402
 import fetch_result  # noqa: E402
 import policy  # noqa: E402
 import resolve  # noqa: E402
@@ -1928,7 +1929,7 @@ def _raster_inputs(params: dict) -> list:
     return [str(params[k]) for k in ("raster", "mask_raster") if isinstance(params.get(k), str) and Path(str(params[k])).expanduser().is_file()]
 
 
-def _once(steps: list) -> list:
+def _distinct(steps: list) -> list:
     """5.32.3 (62-12): two parents with one ancestor (sites joined to the areas made from them) listed its steps twice."""
     return [o for i, o in enumerate(steps) if o not in steps[:i]]
 
@@ -1938,6 +1939,19 @@ def _row_counts(rep: dict, pr: dict) -> dict:
     recorded step said null."""
     return {"rows_in": rep["features_in"] if rep.get("features_in") is not None else pr.get("rows_in"),
             "rows_out": rep["features_out"] if rep.get("features_out") is not None else pr.get("rows_out", rep.get("features"))}
+
+
+def _shown_as(job: dict, said: str) -> str | None:
+    """The id of the MapSpec layer a person names by what the map's key calls it ("Park area (acres)"); None when no layer is called so."""
+    sp = Path(job["spec"]) if job.get("spec") else None
+    if sp is None or not sp.is_file():
+        return None
+    import yaml
+    want = str(said).strip().casefold()
+    for ly in (yaml.safe_load(sp.read_text(encoding="utf-8")) or {}).get("layers") or []:
+        if want in (str(ly.get("name") or "").strip().casefold(), str((ly.get("legend") or {}).get("title") or "").strip().casefold()):
+            return str(ly.get("id"))
+    return None
 
 
 def cmd_data(a) -> int:
@@ -1972,7 +1986,8 @@ def cmd_data(a) -> int:
     if a.op == "drop":
         # 5.25.1 (run 14 item 41): a layer brought in and not wanted (the whole GTFS zip beside its three layers) had no way off the job:
         # compose put it back. drop takes the data item off the job and its layer out of the job's MapSpec
-        it = next((d for d in job["data"] if d["name"] in (a.name, name)), None)
+        shown = _shown_as(job, a.name)
+        it = next((d for d in job["data"] if d["name"] in (a.name, name) or slug(d["name"], 32).replace("-", "_") == shown), None)
         if it is None:
             # 5.25.12 (run 19, issue 55-11): a library layer compose wrote for a need with no data in hand could not be dropped; the need is
             # declined (compose leaves it out from now on) and its layer taken out of the MapSpec
@@ -2106,6 +2121,8 @@ def cmd_data(a) -> int:
             item["need"] = _serve_need(job, a.serves, name)
         elif any(n["theme"] == name or n.get("asked_as") == name for n in job["needs"]):
             item["need"] = _serve_need(job, name, name)    # 5.20.1 (run day 3, item 7): the person's file named after a need is its layer
+        elif compose_transit.need_of(job, a.layer):
+            item["need"] = _serve_need(job, compose_transit.need_of(job, a.layer), name)
     elif a.op == "derive":
         import geo_analyze
         params = {}
@@ -2184,7 +2201,7 @@ def cmd_data(a) -> int:
         p = Path(a.out)
         # 5.11.0 (eval HON-4): the op's record (its method note: "walk times ... modelled, not timed") goes into the layer's
         # provenance, with its parents' ops, so the source note says how the measure was made wherever the file is drawn
-        ops_rec = _once([o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])])
+        ops_rec = _distinct([o for d in parents for o in ((d.get("provenance") or {}).get("ops") or [])])
         pr = rep.get("provenance") or {}
         # 5.24.0 (spec one-contract W7; audit R-10): the op, its parameters and its inputs stayed in job.json and only a method note reached
         # the layer, so the methods note never said the 200 m of a buffer; the whole step is the layer's record now
@@ -2768,7 +2785,7 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
     compose_ask.counted_points(job, layers, spec_dir)
     compose_ask.crowded_points(job, layers, spec_dir)
     compose_ask.only_layer_leads(job, layers)
-    for x in compose_rules.carry_join_provenance(job, layers, spec_dir):     # 5.22.0 (run day 7, item 17)
+    for x in [*compose_transit.settle(job, layers, spec_dir), *compose_rules.points_twice(layers, spec_dir), *compose_rules.carry_join_provenance(job, layers, spec_dir)]:
         log(job, "compose", x)
     # 5.24.2 (run day 10, item 28): a class count, method or palette compose itself wrote for the data (the isochrone bands as ordered
     # classes, a count as a choropleth) carried no why:, so the build put it back to auto and said "yours to choose"; the rule that wrote it
@@ -2794,6 +2811,8 @@ def compose_spec(job: dict, spec_dir: Path) -> dict:
                        "why": "compose: a map of the ground alone draws its elevation model as the subject, over the relief"})
         log(job, "compose", ("points beside" if notes_only else "the message is about height:" if len(layers) > 1 else "no data layer:") + " the elevation model is drawn as the map's subject (role raster, hypsometric), over the relief")
     spec["layers"] = layers
+    for x in compose_transit.frame(job, spec, spec_dir):
+        log(job, "compose", x)
     compose_ask.needs_without_a_layer(job, spec)
     compose_ask.names_of_few(job, spec, spec_dir)
     slider_field(job, spec, spec_dir)

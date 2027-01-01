@@ -1,0 +1,83 @@
+id: ref.boundary.us-ca.protected.state-parks
+type: boundary
+rev: 1
+status: active
+title: California state park boundaries
+summary: The 462 state park units of California as outlines, from the agency that runs them, read whole as GeoJSON in EPSG:4326 (generalised to 0.0005 degree
+  for the fetch).
+tags:
+  geography:
+  - us-ca
+  level:
+  - site
+  domain:
+  - general
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - legal-boundary
+  - parcel-level
+  scale:
+  - state
+  - regional
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T2
+  license_class:
+  - restricted
+  quality:
+  - authoritative
+use_when:
+- 'A map of California''s state parks by name or size: PAD-US holds the same land with every other protected area mixed in.'
+avoid_when:
+- 'Survey or parcel work: the outlines are for reference.'
+- 'The source gives no acres: measure the outline in an equal-area projection and say so.'
+delivery:
+  mode: fetch
+  format: GeoJSON
+  rolling: true
+  columns:
+  - UNITNAME
+  - SUBTYPE
+  - UNITNBR
+  note: ArcGIS query of one layer, 462 units on 2027-01-01, inside one page (maxRecordCount 2,000).
+source:
+  publisher: California State Parks
+  product: Park Boundaries
+  url: https://services2.arcgis.com/AhxrK3F6WM8ECvDi/arcgis/rest/services/ParkBoundaries/FeatureServer/0/query?where=1%3D1&outFields=UNITNAME,SUBTYPE,UNITNBR&maxAllowableOffset=0.0005&outSR=4326&f=geojson
+url_verified_on: '2027-01-01'
+vintage:
+  current: live layer, read 2027-01-01
+  cadence: irregular
+license:
+  class: restricted
+  attribution_text: 'Parks: California State Parks.'
+  redistribute_ok: false
+  commercial_ok: false
+  bulk_ok: true
+  note: Copyright 2022 California State Parks. Free to use with the credit for personal and public sector work; a commercial use has to be approved by the
+    agency first, and the materials may not be sold or altered (item page read 2027-01-01).
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2027-01-01'
+  verify_by: '2028-01-01'
+  check:
+    kind: http_get
+    url: https://services2.arcgis.com/AhxrK3F6WM8ECvDi/arcgis/rest/services/ParkBoundaries/FeatureServer/0?f=json
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2027-01-01'
+    note: 'Added: the layer and its item page read on 2027-01-01 (462 units).'
+crs: EPSG:4326
+join:
+  key: UNITNAME
+  type: string
+  note: the unit's name as the agency writes it

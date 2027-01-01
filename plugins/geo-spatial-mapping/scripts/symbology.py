@@ -11,6 +11,7 @@ How the key shows them is read from the marks (display.key). Called once per lay
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -76,6 +77,16 @@ GRAD_CLEAR_RATIO = 1.3          # 5.23.0: each graduated width at least this muc
 CLASS_DASHES = ("", "1.6 0.8", "0.3 0.7", "2.4 0.7 0.3 0.7", "3.2 1.4", "0.8 0.8")     # 1.4.0: solid, dashed, dotted, dash-dot, long, short
 
 
+def far_is_less(l) -> bool:
+    """Whether a line layer's value is how far each line is from something (the minutes on foot to a station), written by network_nearest: the nearest lines
+    are what the map is about, and a width that rises with the distance drew the farthest streets as its heaviest."""
+    made = [p for p in (getattr(l, "ops_provenance", None) or []) if isinstance(p, dict)] or [o for o in (getattr(l, "spec", None) or {}).get("ops") or [] if isinstance(o, dict)]
+    return any(p.get("op") == "network_nearest" for p in made) and bool(re.search(FAR_FIELD, str(l.value_field or ""), re.I))
+
+
+FAR_FIELD = r"(^|_)(min(utes)?|mins|dist(ance)?|m|km|mi|miles|metres|meters|time|walk)(_|$)"
+
+
 def after_classes(plan, l) -> None:
     import map_plan as mp
     t, ly = plan.tokens, l.spec
@@ -109,7 +120,7 @@ def after_classes(plan, l) -> None:
     # every read: "four shades of one blue-violet at the same width read as two levels"); colour and width tell the classes apart
     # together. symbol.graduated: false keeps one width; the classic look keeps its single width
     elif (l.kind == "line" and l.cls is not None and getattr(l.cls, "kind", "") == "numeric" and sym.get("graduated") is None
-          and str(getattr(l, "palette_kind", "") or "") == "sequential" and getattr(plan, "look", "classic") != "classic"
+          and not far_is_less(l) and str(getattr(l, "palette_kind", "") or "") == "sequential" and getattr(plan, "look", "classic") != "classic"
           and l.role != "context" and l.legend_block and l.legend_block.get("kind") == "classes" and lgc.get("swatch") != "rect"):
         try:                                  # the look's graduated range, three quarters as heavy, since the colours step as well
             widths = [round(w_ * SEQ_LINE_SHARE, 2) for w_ in graduated_widths(l.cls.k, None, getattr(plan, "look", "classic"))]

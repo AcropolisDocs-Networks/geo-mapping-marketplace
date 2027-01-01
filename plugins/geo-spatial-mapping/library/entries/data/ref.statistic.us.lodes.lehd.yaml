@@ -1,6 +1,6 @@
 id: ref.statistic.us.lodes.lehd
 type: statistic
-rev: 2
+rev: 3
 status: active
 title: LEHD Origin-Destination Employment Statistics (LODES) workplace counts
 summary: Jobs by workplace Census block (WAC) and by residence (RAC) from the Census Bureau's LEHD program, one gzipped CSV per state, year and job type,
@@ -65,8 +65,9 @@ delivery:
   features: 36998
   note: ref_fetch.py fetch ref.statistic.us.lodes.lehd downloads the Arizona 2022 WAC file (hash-checked, 36,998 rows), decompresses it and caches it
     as a table without geometry, every column as text so w_geocode keeps its leading zero; --variant <state postal code, lower case> fetches that state's
-    2022 WAC file from the same path (the hash and count apply to Arizona only). rac/ (residence) and od/ (origin-destination) files and other years
-    use the same pattern and are supplied by the person. Join w_geocode to the block group GEOID by its first 12 characters.
+    2022 WAC file from the same path (the hash and count apply to Arizona only). A variant can name the file and the year too; wa-od-2024 is where
+    Washington's workers live and work (w_geocode, h_geocode, S000), wa-rac-2024 the jobs by residence, wa-odaux-2024 the workers who live in another
+    state, wa-xwalk the blocks' tracts, places and coordinates. Join w_geocode to the block group GEOID by its first 12 characters.
   columns:
   - w_geocode
   - C000
@@ -99,6 +100,13 @@ delivery:
   - CR01
   - CR02
   url_template: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/wac/{st}_wac_S000_JT00_2022.csv.gz
+  variant_kinds:
+    wac: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/wac/{st}_wac_S000_JT00_{year}.csv.gz
+    rac: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/rac/{st}_rac_S000_JT00_{year}.csv.gz
+    od: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/od/{st}_od_main_JT00_{year}.csv.gz
+    odaux: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/od/{st}_od_aux_JT00_{year}.csv.gz
+    xwalk: https://lehd.ces.census.gov/data/lodes/LODES8/{st}/{st}_xwalk.csv.gz
+  default_year: 2022
   size_mb: 0.86
 source:
   publisher: US Census Bureau, Center for Economic Studies (LEHD)
@@ -132,3 +140,7 @@ maintenance:
     date: '2026-11-05'
     note: 'Fetch: ref_fetch reads gzip (M13 integration). The Arizona 2022 WAC file downloaded again on 2026-11-05: same SHA-256, 36,998 rows, 53 columns;
       cached as a text table for joins. The variant template fixes the year at 2022 and takes the state postal code.'
+  - rev: 3
+    date: '2027-01-01'
+    note: 'A variant names the file and the year (wa-od-2024, wa-xwalk): the 2024 Washington origin-destination, workplace and crosswalk files were read on
+      2027-01-01.'

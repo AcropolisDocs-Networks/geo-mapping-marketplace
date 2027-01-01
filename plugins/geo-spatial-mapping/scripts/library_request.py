@@ -610,6 +610,14 @@ def _next_page(obj, url: str) -> str | None:
     return None
 
 
+def cut_flag(obj) -> bool:
+    """Whether the service itself says it stopped early: a flag such as OneBusAway's `limitExceeded`, at the top of the answer or in its `data`."""
+    for o in (obj, obj.get("data"), obj.get("properties")):
+        if isinstance(o, dict) and any(o.get(k) is True for k in ("limitExceeded", "exceededTransferLimit", "truncated", "isTruncated")):
+            return True
+    return False
+
+
 def left_out(raw: bytes, k: str, url: str, rows: int) -> int | None:
     """How many rows the answer leaves out: a number the service gives, 0 when it stops at a full page and says no more, None when it is whole."""
     size = next((int(v[0]) for q, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
@@ -623,7 +631,7 @@ def left_out(raw: bytes, k: str, url: str, rows: int) -> int | None:
             whole = next((obj[x] for x in ("numberMatched", "totalFeatures", "total_count") if isinstance(obj.get(x), int)), None)
             if whole is not None:
                 return whole - rows if whole > rows else None
-            if _next_page(obj, url) or obj.get("exceededTransferLimit") is True:
+            if _next_page(obj, url) or obj.get("exceededTransferLimit") is True or cut_flag(obj):
                 return 0
     return 0 if rows and (rows == size or size is None and rows in PAGE_SIZES and k != "zip") else None
 

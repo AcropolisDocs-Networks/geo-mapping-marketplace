@@ -23,7 +23,7 @@ layers:
 - id: stations
   source: {type: file, path: feed.zip, layer: "stations:light_rail"} # stations, with the lines that stop there in `routes`
   role: points
-  symbol: {shape: circle, size: 2.2}                              # no color: the next free palette color
+  symbol: {shape: circle}                                         # sized by how many there are; no color: the next free palette color
   legend: {title: Station, label: Station}
 - id: trains
   source: {type: file, path: trains.geojson}                         # gtfs.py vehicles PB trains.geojson --feed feed.zip --mode light_rail
@@ -31,7 +31,7 @@ layers:
   role: points
   symbol: {size: 3.4, color: '@brand.status.danger', rotate_field: heading}   # a pointer showing the direction of travel
   legend: {title: Trains, label: 'Train at 11:56 PT, pointing the way it runs'}
-labels: [{layer: stations, field: stop_name}]
+labels: [{layer: stations, field: station_name}]
 ```
 
 - Layers: `routes`, `shapes`, `stations`, `stops`, `entrances`, each optionally `:mode` (`light_rail`, `subway`, `rail`, `bus`, `ferry`,

@@ -4131,12 +4131,12 @@
                 "type": "boolean"
               },
               "parallel_gap": {
-                "description": "the gap between lines drawn side by side, in mm",
+                "description": "the gap between lines drawn side by side, in points, as symbol.width is",
                 "type": "number",
                 "minimum": 0
               },
               "parallel_tolerance": {
-                "description": "how far apart two lines may run and still share a track, in metres",
+                "description": "how far apart two lines may run on the sheet and still share a track, in mm",
                 "type": "number",
                 "minimum": 0
               },

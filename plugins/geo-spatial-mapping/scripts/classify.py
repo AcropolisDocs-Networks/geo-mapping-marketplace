@@ -92,6 +92,28 @@ def number_format(spec: dict | None) -> NumberFormat:
                         thousands=spec.get("thousands", True), compact=spec.get("compact", False))
 
 
+YEAR_FIELD = re.compile(r"(?:^|[^a-z])(?:fire|tax|model|fiscal|census|build|data|start|end|first|last|open(?:ing|ed)?)?_?(?:years?|yrs?|yyyy|built|seasons?)(?:$|[^a-z])", re.I)
+YEARS = limits.get("year_first_min"), limits.get("year_last_max")      # whole numbers of four figures a column called a year holds
+
+
+def holds_years(field: str | None, values) -> bool:
+    """Whether a column is calendar years: called so, and every value a whole number of a year's size ("years of school" holds 12)."""
+    x = np.asarray(values, dtype="float64")
+    x = x[np.isfinite(x)]
+    return bool(x.size and YEAR_FIELD.search(re.sub(r"(?<=[a-z])(?=[A-Z])", "_", str(field or ""))) and np.all(x == np.round(x))
+                and x.min() >= YEARS[0] and x.max() <= YEARS[1])
+
+
+def year_classes(spec: dict | None, field: str | None, values, breaks=None) -> tuple[dict | None, list | None]:
+    """(the number format, the breaks) of a field of years: written without a thousands comma (2008, never 2,008), and a break past the last year of the
+    data ends no class (2018 to 2026 for fires up to 2025)."""
+    if not holds_years(field, values):
+        return spec, breaks
+    top = float(np.nanmax(np.asarray(values, dtype="float64")))
+    kept = [b for b in breaks or [] if float(b) <= top]
+    return {"thousands": False, **(spec or {})}, kept or breaks
+
+
 def _decimals_exact(edges: list[float], cap: int = 4) -> int:
     """The fewest decimals that show every edge exactly (round-number breaks: 0.5, 1, 1.5 need one; 25, 50 need none)."""
     for d in range(0, cap + 1):
@@ -767,6 +789,19 @@ def colour_hints(gdf, field: str, categories: list[str]) -> dict:
         if len({h for h in out.values()}) < 2:
             out = {}
     return out
+
+
+def hue_gap(hint: tuple, color: str) -> float:
+    """How far (degrees) a colour's hue lies from a hint of `colour_hints`; a near-grey colour is far from every hue, and close to grey."""
+    import map_look
+    try:
+        _L, C, h = map_look._oklch(color)
+    except Exception:  # noqa: BLE001
+        return 180.0
+    kind, hue = hint
+    if kind == "grey":
+        return 0.0 if C < limits.get("grey_chroma_max") else 180.0
+    return 180.0 if C < limits.get("grey_chroma_max") else abs((math.degrees(h) % 360 - hue + 180) % 360 - 180)
 
 
 def match_colour_hints(categories: list[str], colors: list[str], pool: list[str], hints: dict) -> tuple[list[str], list[str]]:

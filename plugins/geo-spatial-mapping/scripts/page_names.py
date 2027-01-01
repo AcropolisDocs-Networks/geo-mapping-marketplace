@@ -16,6 +16,8 @@ import map_plan as mp
 QUARTERS_BY_DATA = int(limits.get("page_quarters_by_data_min"))      # with so many points of its own a map says which quarters matter to it
 SAME_PLACE_DEG = limits.get("page_given_same_place_deg")             # a name the person gave and the gazetteer's place of that name this near are one
 SAME_PLACE_SHARE = limits.get("page_given_same_place_share")         # ... and as a share of a wide page's width
+LINES_READ_MAX = int(limits.get("page_lines_read_max"))              # more lines than this are a network, not lines a reader follows by colour
+ON_LINE_SHARE = limits.get("page_place_on_line_share")               # a place's dot this near a line, as a share of the lines' extent, stands on it
 QUARTER_REACH = limits.get("page_quarter_reach_max")                 # how far from a quarter's middle a point still counts as in it, as a share of the page
 
 
@@ -34,6 +36,42 @@ def given_name_features(plan) -> list[dict]:
         out.append({"type": "Feature", "properties": {"name": str(g["text"]).strip(), "tier": tier, "min_zoom": 0.0, "prio": 1e7 - i, "kind": sort,
                                                       **({"asis": 1} if sort == "hood" else {"must": 1, "given": 1} if sort == "place" else {})},
                     "geometry": {"type": "Point", "coordinates": [round(float(v), wm.COORD_DECIMALS) for v in g["at"]]}})
+    return out
+
+
+def _lines_of_the_map(plan) -> list:
+    """The lines a name could be read against: of kinds, each a colour of its own, and what the map is about (metro lines; not the bus routes behind them)."""
+    return [l for l in plan.layers if l.kind == "line" and l.role != "context" and getattr(l.cls, "kind", "") == "categorical"
+            and getattr(l, "emphasis", "primary") == "primary" and l.gdf is not None and 0 < len(l.gdf) <= LINES_READ_MAX]
+
+
+def keep_off_lines(plan, labels: list[dict]) -> None:
+    """A station's name over another line reads as a stop of that line: each labelled layer of points gets the lines its names keep off (`off`, sides.js)."""
+    lines, points = [l.id for l in _lines_of_the_map(plan)], {l.id for l in plan.layers if l.kind == "point"}
+    for fl in labels if lines else []:
+        if fl["layer"] in points:
+            fl["off"] = lines
+
+
+def off_the_stops(plan, names_col: dict, label_by_layer: dict) -> list[str]:
+    """On a map of lines and named stops a place's name has the stops' type and a dot of its own: one whose dot stands on a line is read as a stop, and is
+    left to the closer look a search gives. -> the names taken out."""
+    import shapely
+    import webmap as wm
+    lines = _lines_of_the_map(plan)
+    if not lines or not any(l.kind == "point" and label_by_layer.get(l.id) for l in plan.layers):
+        return []
+    geoms = [g for l in lines for g in wm.to_wgs84(l.gdf).geometry if g is not None and not g.is_empty]
+    w, s, e, n = gk.box_of(geoms)
+    near, whole, out, kept = ON_LINE_SHARE * max(e - w, n - s), shapely.union_all(geoms), [], []
+    for f in names_col.get("features") or []:
+        p = f["properties"]
+        if p.get("kind") == "place" and not p.get("given") and whole.distance(shapely.Point(f["geometry"]["coordinates"][:2])) <= near:
+            out.append(p["name"])
+        else:
+            kept.append(f)
+    if out:
+        names_col["features"] = kept
     return out
 
 
@@ -68,6 +106,58 @@ def add_water_labels(plan, names_col: dict, label_by_layer: dict, fit) -> int:
                  "geometry": {"type": "Point", "coordinates": [round(float(p.x), wm.COORD_DECIMALS), round(float(p.y), wm.COORD_DECIMALS)]}})
             n += 1
     return n
+
+
+def _data_tree(plan):
+    """An index of the map's own areas (not its ground or context), repaired once here and not at every name (a coverage of half a million corners took two
+    minutes), None where it has none or so many that asking them is slow."""
+    import numpy as np
+    import shapely
+    if not hasattr(plan, "_page_areas"):
+        geoms = [gk.lonlat(l.gdf).geometry.values for l in plan.layers if l.kind == "polygon" and l.role != "context" and l.gdf is not None and len(l.gdf)]
+        flat = np.concatenate([np.asarray(g, dtype=object) for g in geoms]) if geoms else []
+        flat = [g for g in flat if g is not None and not g.is_empty]
+        plan._page_areas = shapely.STRtree(shapely.make_valid(np.asarray(flat, dtype=object))) if 0 < len(flat) <= limits.get("page_name_areas_max") else None
+    return plan._page_areas
+
+
+def clear_spot(plan, spots: list, name: str, fit: float, within=None):
+    """The first of `spots` (lon/lat points, the usual one first) where the name covers least of the map's own areas at the zoom the page opens at. WASHINGTON
+    and the Columbia River were written over the densest fires with half the state empty. A spot has to be clearly better to be taken: a map whose
+    areas fill the state keeps the middle. The part of the name past `within`, the state's own shape, counts as covered."""
+    import numpy as np
+    import shapely
+    tree = _data_tree(plan)
+    if tree is None or len(spots) < 2:
+        return spots[0]
+    deg = 360 / (256 * 2 ** float(fit))
+    wide, high = len(name) * limits.get("page_admin_letter_px") * deg / 2, limits.get("page_admin_letter_px") * deg
+    xy = np.array([(p.x, p.y) for p in spots])
+    flat = high * np.cos(np.radians(xy[:, 1]))
+    boxes = shapely.box(xy[:, 0] - wide, xy[:, 1] - flat, xy[:, 0] + wide, xy[:, 1] + flat)
+    at, hit = tree.query(boxes, predicate="intersects")
+    over = np.bincount(at, weights=shapely.area(shapely.intersection(boxes[at], tree.geometries[hit])) if len(at) else None, minlength=len(spots)) / shapely.area(boxes)
+    if within is not None:
+        over = over + 1 - shapely.area(shapely.intersection(boxes, within)) / shapely.area(boxes)
+    best = int(np.argmin(np.round(over, 2)))
+    return spots[best] if over[0] - over[best] >= limits.get("page_name_clear_gain") else spots[0]
+
+
+def spots_in(shape, first) -> list:
+    """Places for a name inside an area, the usual one first and then by how near to it they are."""
+    import numpy as np
+    import shapely
+    w, s, e, n = shape.bounds
+    k = int(limits.get("page_name_spots_side"))
+    gx, gy = np.meshgrid(np.linspace(w, e, k + 2)[1:-1], np.linspace(s, n, k + 2)[1:-1])
+    pts = shapely.points(gx.ravel(), gy.ravel())
+    pts = pts[shapely.contains_properly(shape.buffer(-min(e - w, n - s) / (2 * k)), pts)]
+    return [first, *sorted(pts, key=first.distance)]
+
+
+def spots_along(line) -> list:
+    """Places for a river's name along it, its middle first."""
+    return [line.interpolate(0.5 + d, normalized=True) for d in sorted((i / 20 - 0.5 for i in range(1, 20)), key=abs)]
 
 
 def data_about(plan, places: list, win) -> list:
@@ -146,6 +236,7 @@ def join(plan, cfg, names_col: dict, names_stats: dict, label_by_layer: dict, fi
     if singled:
         names_col.setdefault("features", []).extend(singled)
         names_stats["on"] = True
+    off_the_stops(plan, names_col, label_by_layer)
     areas = {l.id for l in plan.layers if l.kind == "polygon"}
     if names_stats.get("on") and not any(k in areas for k, field in label_by_layer.items() if field and field != wm.LABEL_COL):      # areas that carry their own names need no others
         names_col["features"].extend(district_names(plan, bbox, max_zoom, fit))

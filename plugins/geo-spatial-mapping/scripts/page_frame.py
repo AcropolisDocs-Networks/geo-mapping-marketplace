@@ -20,6 +20,19 @@ PAGE_RASTER_OPACITY = 0.8        # a data raster over a page's basemap: the stre
 _STATE: dict = {"on": False, "aspect": PAGE_ASPECT}
 
 
+def move_within(box) -> list[float]:
+    """The box a reader may pan in: the map's own once again on every side, and never narrower than a wide screen shows of a tall map, or lower than a phone
+    shows of a wide one. An engine holds its view inside this box, so a state three times as high as it is wide opened cut at the top on a wide screen."""
+    w, s, e, n = (float(v) for v in box)
+    dx, dy = e - w, n - s
+    k = 1.0 / max(0.05, math.cos(math.radians(gk.clamp_lat((s + n) / 2, 85.0))))
+    more_x, more_y = max(dx, (SCREEN_WIDE * dy * k - dx) / 2), max(dy, (SCREEN_HIGH * dx / k - dy) / 2)
+    return list(gk.held((w - more_x, s - more_y, e + more_x, n + more_y), 85.0))
+
+
+SCREEN_WIDE, SCREEN_HIGH = limits.get("page_screen_wide"), limits.get("page_screen_high")
+
+
 @contextlib.contextmanager
 def reading(aspect: float = PAGE_ASPECT):
     """While a page is planned: rasters are read for the page's view (map_raster.window), drawn see-through on the basemap."""

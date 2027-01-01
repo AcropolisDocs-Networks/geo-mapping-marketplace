@@ -16,6 +16,8 @@ import geom as gk
 import limits
 
 NAME_COLUMN = re.compile(r"^(name|namelsad|title|label|metro|county|town|city|district|municipality|region|state|area|country|admin|nom|nombre|navn|namn|nimi)", re.I)
+WHERE_COLUMN = re.compile(r"^(county|region|state|country|admin|province|district|metro)", re.I)      # what an area lies in, more often than what it is called
+CLOSE_PX = limits.get("said_area_close_px")
 EDGE_PX = limits.get("said_area_edge_px")             # at 1920 px across
 TEXT_PX = limits.get("said_area_text_px")
 
@@ -32,6 +34,16 @@ def _parts(value: str) -> list[str]:
     return [whole, *[p.strip() for p in re.split(r"\s*[-\u2013/]\s*", whole) if p.strip() and p.strip() != whole]]
 
 
+def _name_columns(g) -> list[str]:
+    """The columns that may hold what the areas are called: those that say so, and any other of words that tell every area from the next. Where they lie
+    comes last: "Florida: Fakahatchee Strand" is said of the park, and the park was labelled Florida."""
+    def tells(c):
+        v = g[c].dropna()
+        return len(v) == len(g) and all(isinstance(x, str) for x in v) and v.nunique() == len(g)
+    cols = [c for c in g.columns if c != g.geometry.name and (NAME_COLUMN.match(str(c)) or tells(c))]
+    return sorted(cols, key=lambda c: bool(WHERE_COLUMN.match(str(c))))
+
+
 def find(plan, crs, line: str) -> list[Area]:
     import views_anim as va
     out: list[Area] = []
@@ -39,7 +51,7 @@ def find(plan, crs, line: str) -> list[Area]:
         g = getattr(l, "gdf", None)
         if getattr(l, "kind", None) != "polygon" or getattr(l, "role", None) == "context" or g is None or not 0 < len(g) <= limits.get("said_areas_features_max"):
             continue
-        for col in (c for c in g.columns if c != g.geometry.name and NAME_COLUMN.match(str(c))):
+        for col in _name_columns(g):
             hit: dict = {}
             for i, v in enumerate(g[col]):
                 if not isinstance(v, str) or not v.strip():
@@ -108,6 +120,15 @@ def names(areas: list[Area], font, tokens: dict, width: int, win: tuple | None =
     return out
 
 
+def edge(shape, win: tuple, scale: tuple, line: float, close: float):
+    """The line's own course in px: round the outside of the area, so a small one keeps its colour inside it, with the notches and holes closed that
+    are too fine for the line (a park of square-mile lots was a thicket of black)."""
+    import shapely
+    from shapely.affinity import affine_transform
+    s = affine_transform(shapely.make_valid(shape), [scale[0], 0, 0, -scale[1], -win[0] * scale[0], win[3] * scale[1]])
+    return shapely.simplify(shapely.buffer(shapely.buffer(s, close, quad_segs=3), line / 2 + 1 - close, quad_segs=3), 0.5)
+
+
 def outline(pic, areas: list[Area], win: tuple, tokens: dict, width: int):
     """The frame with a line round each of the areas."""
     import shapely
@@ -117,9 +138,10 @@ def outline(pic, areas: list[Area], win: tuple, tokens: dict, width: int):
     w, h = out.size
     sx, sy = w / (win[2] - win[0]), h / (win[3] - win[1])
     lw = max(2, int(round(EDGE_PX * width / 1920)))
+    edges = {id(a): edge(a.shape, win, (sx, sy), lw, CLOSE_PX * width / 1920) for a in areas}
     for ink, k in ((tokens["background"], lw + 2), (tokens["label"], lw)):
         for a in areas:
-            for p in shapely.get_parts(a.shape):
+            for p in shapely.get_parts(edges[id(a)]):
                 if p.geom_type == "Polygon":
-                    d.line([((x - win[0]) * sx, (win[3] - y) * sy) for x, y in p.exterior.coords], fill=ink, width=k, joint="curve")
+                    d.line(list(p.exterior.coords), fill=ink, width=k, joint="curve")
     return out

@@ -54,6 +54,7 @@ import video_text  # noqa: E402
 import geom as gk
 import limits  # noqa: E402
 import textmeasure as _tm  # noqa: E402
+import tour_window  # noqa: E402
 from display import over, said_areas, symbols  # noqa: E402
 
 SIZES = {"slide": ((1920, 1080), "16x9-slide"), "square": ((1080, 1080), "square-social"), "portrait": ((1080, 1350), "portrait-social")}
@@ -282,6 +283,8 @@ def clear_window(own, view: dict, boxes: list, mrect: list, aspect: float, s: fl
     mw, mh = mrect[2] - mrect[0], mrect[3] - mrect[1]
     if mw <= 0 or mh <= 0:
         return None
+    if view.get("one_height"):
+        return tour_window.exact(own, aspect)
     obst = [list(b) for b in boxes or []]
     cb = caption_box_px(view, mrect, s)
     if cb is not None:
@@ -378,22 +381,8 @@ def to_display(b_ll, crs) -> tuple:
         raise ViewsError(f"the view {[round(float(v), 4) for v in b_ll]} lies outside the map's projection; give a smaller view", gc.EXIT_USAGE) from None
 
 
-def polar_views(views: list[dict], crs) -> None:
-    """5.25.17 (run 24, item 71): on a map round a pole a view of a centre and a height is a square of the map's own metres: written in degrees it had
-    sides past the pole and across every longitude, and the tour of Antarctica stopped. Each such view gets its window as `disp`."""
-    if not gk.polar(crs):
-        return
-    tr = gk.transformer("EPSG:4326", crs)
-    for v in views:
-        if v.get("square"):
-            lon, lat, hk = v["square"]
-            x, y = tr.transform(lon, lat)
-            v["disp"] = (x - hk * 500.0, y - hk * 500.0, x + hk * 500.0, y + hk * 500.0)
-            v["bbox"] = to_lonlat(v["disp"], crs)
-
-
 def view_box(v: dict, crs) -> tuple:
-    """A view's window in the display CRS: its own (polar_views), else its lon/lat box projected."""
+    """A view's window in the display CRS: its own (tour_window.of_heights), else its lon/lat box projected."""
     return tuple(v["disp"]) if v.get("disp") else to_display(v["bbox"], crs)
 
 
@@ -1238,7 +1227,7 @@ def _run(spec_path, views_src, out_dir, *, size: str = "slide", fps: float = FPS
     except Exception:  # noqa: BLE001 - the plan unread: the filled bar, as before
         bar_style = "alternating"
     pinned = str(plan0.crs)
-    polar_views(doc["views"], pinned)
+    tour_window.of_heights(doc["views"], pinned)
     tokens = plan0.tokens
     pins = callout_pins(plan0)
     _KEYS["keys"] = raster_keys(plan0)
@@ -2093,6 +2082,7 @@ def _scale_bar(frame, win: tuple, mrect: list, mw: int, units: str, t: dict, fon
 
 BAR_TEXT_MIN_PX = limits.get("video_bar_text_min_px")         # the scale bar's figures at the draft's half size
 CAPTION_PLACES = ("bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right")
+NARROW = "~"
 FOCUS_VEIL = 0.38            # 5.23.3 (run day 9, item 27): how far the land outside a stop's own box recedes while the camera rests on it
 
 
@@ -2170,6 +2160,8 @@ def stop_fill_findings(plan, crs, windows: list, views: list, owns: list | None 
             room = " and the room the title, key and caption take" if z2 > 1.01 else ""
             out.append(finding("MAP-CART-009", "INFO", f"stop '{v.get('id')}': the data fills {fill:.0%} of its frame, as much as its shape{room} "
                                                        f"allow (it is {da:.2f} times as wide as it is tall and the frame {fa:.2f})", round(fill, 3)))
+        elif tour_window.one_height(v, views):         # the person set the scale, to compare the stops
+            out.append(finding("MAP-CART-009", "INFO", f"stop '{v.get('id')}': the data fills {fill:.0%} of its frame, at the height its tour's stops share", round(fill, 3)))
         else:
             out.append(finding("MAP-CART-009", "WARN", f"stop '{v.get('id')}': the data fills only {fill:.0%} of its frame (its shape allows "
                                                        f"{cap:.0%}); give the stop a tighter bbox", round(fill, 3)))
@@ -2361,12 +2353,14 @@ def _mid_map(b: tuple, mrect: list) -> bool:
 
 def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: str = "bottom") -> dict:
     """The caption's lines and box (video pixels) for a place on the map: bottom (centred, above any element it would touch, 5.15.0), top
-    (centred, below any element), bottom-left or bottom-right (5.22.0). -> {box, lines, cx, lh, size, s}."""
+    (centred, below any element), bottom-left or bottom-right (5.22.0); with NARROW behind it, in shorter lines against that side of the map.
+    -> {box, lines, cx, lh, size, s}."""
     from PIL import Image
     s = size[0] / 1920
     f = font(int(30 * s))
     d = video_text.pen(Image.new("L", (4, 4)))
-    maxw = (mrect[2] - mrect[0]) * 0.62
+    where, narrow = where.removesuffix(NARROW), where.endswith(NARROW)
+    maxw = (mrect[2] - mrect[0]) * (limits.get("caption_narrow_share") if narrow else 0.62)
     words = _tm.words(str(line))
 
     def wrap(width):
@@ -2403,6 +2397,8 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
         cx = mrect[0] + (mrect[2] - mrect[0]) * 0.27
     elif where in ("bottom-right", "top-right"):
         cx = mrect[0] + (mrect[2] - mrect[0]) * 0.73
+    if narrow:
+        cx = mrect[0] if where.endswith("left") else mrect[2]
     cx = min(max(cx, mrect[0] + bw / 2 + 12 * s), mrect[2] - bw / 2 - 12 * s)
     if where.startswith("top"):
         y0 = mrect[1] + 24 * s
@@ -2420,6 +2416,7 @@ def caption_layout(size: tuple, line: str, mrect: list, font, avoid=(), where: s
 
 CAPTION_BALANCE = 1.08       # 5.25.12: a wrapped caption's lines are aimed at this share over an even split of its width
 CAPTION_STAY = 2             # 5.25.11 (run 17, item 51 issue bq): names more a caption may cover to keep the last caption's place
+CAPTION_STAY_GROUND = limits.get("caption_stay_ground_max")
 SUBJECT_HIT = 5              # 5.24.3 (run day 12, i034.28): a caption over one of the message's own marks counts as covering this many names
 GROUND_HIT = int(limits.get("caption_on_subject_cost"))   # 5.29.0: a caption that lies wholly on the ground the map is about counts as covering this many names
 SUBJECT_R_PX = 14            # the half-size (video pixels at 1920 wide) of the box a subject mark keeps clear of a caption
@@ -2482,7 +2479,7 @@ def _says(line: str, name: str) -> bool:
         after = re.match(r"\s+([^\W\d_][\w'\u2019-]*)", line[m.end():])
         before = re.search(r"([^\W\d_][\w'\u2019-]*)\s+(?:de|del|de la|do|da|du|of)\s+$", line[:m.start()])
         kind = after and after.group(1)[:1].isupper() and dn.key(after.group(1)) in dn.KIND_WORDS
-        if not kind and not (before and before.group(1)[:1].isupper() and dn.key(before.group(1)) not in dn.KIND_WORDS):
+        if not kind and not (before and before.group(1)[:1].isupper() and dn.key(before.group(1)) not in dn.KIND_WORDS | dn.SHARE_WORDS):
             return True
     return False
 
@@ -2548,7 +2545,10 @@ def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: 
     subject = subject or []
     keep_off = list(keep_off or [])                   # 5.25.11 (run 18, 53-18): boxes a caption never covers (the Faded note)
     seen: dict = {}
-    for i, where in enumerate(CAPTION_PLACES):
+    on_it: dict = {}                                  # the share of each box that lies on what the map is about
+    for where in (*CAPTION_PLACES, *(w + NARROW for w in CAPTION_PLACES if "-" in w)):
+        if where.endswith(NARROW) and best is not None and best[2] < SUBJECT_HIT:
+            break                                      # a long line over a mark it names: shorter lines in a corner clear it
         b = caption_layout(size, line, mrect, font, avoid, where)["box"]
         if b[1] < mrect[1] or b[3] > mrect[3] or _mid_map(b, mrect) or (where != "bottom" and on_furniture is not None and on_furniture(b)):
             continue
@@ -2556,13 +2556,13 @@ def caption_place(line: str, size: tuple, mrect: list, font, avoid, name_boxes: 
             continue
         hits = sum(1 for n in name_boxes if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
         hits += SUBJECT_HIT * sum(1 for n in subject if n[0] < b[2] and b[0] < n[2] and n[1] < b[3] and b[1] < n[3])
-        hits += round(GROUND_HIT * over.under(ground, b))
-        seen[where] = (where, b, hits)
-        if best is None or hits < best[2]:
+        hits += round(GROUND_HIT * (lies := over.under(ground, b)))
+        seen[where], on_it[where] = (where, b, hits), lies
+        if best is None or (hits, round(lies, 2)) < (best[2], round(on_it[best[0]], 2)):
             best = (where, b, hits)
-        if hits == 0 and (stay is None or where == stay):
+        if hits == 0 and lies <= CAPTION_STAY_GROUND and (stay is None or where == stay):
             break
-    if best is not None and stay in seen and seen[stay][2] <= best[2] + CAPTION_STAY:
+    if best is not None and stay in seen and seen[stay][2] <= best[2] + CAPTION_STAY and on_it[stay] <= on_it[best[0]] + CAPTION_STAY_GROUND:
         best = seen[stay]
     if best is None:                                  # every place is off the map or over its middle: the one nearest an edge
         cands = []

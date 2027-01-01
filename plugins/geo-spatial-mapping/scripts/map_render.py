@@ -12,7 +12,7 @@ import math
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +45,7 @@ from display import key as mapkey  # noqa: E402
 from display import label_ground  # noqa: E402
 from display import names as dn  # noqa: E402
 import told_names as tn  # noqa: E402
-from display import area_said, country_names as countries_named, empty_lands, figure_place, ground_over, label_place, locator, order, symbols, waters  # noqa: E402
+from display import area_said, country_names as countries_named, empty_lands, figure_place, first_names, ground_over, label_place, locator, order, stacks, symbols, waters  # noqa: E402
 from label_engine import Rect  # noqa: E402
 
 SIMPLIFY_MM = 0.04
@@ -2448,7 +2448,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
         # 5.6.0 (Q-11): the title and subtitle never sit over the data. When they would (more than TITLE_COVER_MAX of the data's cells), the
         # map is moved down past them or reduced by the title's height, whichever keeps it larger; otherwise said
         t_rect = best["placed"]["title"]["rect"]
-        t_cov = lo.covered_fraction(best["frame"], best["occ"], [t_rect])
+        t_cov = lo.cover_by(best, "title", data_geoms, TITLE_COVER_MAX)
         if t_cov > TITLE_COVER_MAX:
             low = t_rect.y0 - map_rect.y0 > map_rect.y1 - t_rect.y1         # a title set at the foot of the map: its strip is there
             strip = (map_rect.y1 - t_rect.y0 if low else t_rect.y1 - map_rect.y0) + lo.CORNER_INSET_MM
@@ -2456,7 +2456,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
             alts = [fit_search(room) if fit_mode not in ("shrink", "fixed") else evaluate(room)]
             # ...and only when the other elements do not take the data the title gave back (the map moved into the legend's corner)
             ok_t = [c for c in alts if not c["err"] and "title" in c["placed"] and c["frame"].scale >= max(TITLE_SHRINK_MIN * best["frame"].scale, framing.least_size(spec, 0.0) * full_scale * (1 - 1e-9))
-                    and lo.covered_fraction(c["frame"], c["occ"], [c["placed"]["title"]["rect"]]) <= TITLE_COVER_MAX
+                    and lo.cover_by(c, "title", data_geoms, TITLE_COVER_MAX) <= TITLE_COVER_MAX
                     and c["cover"] <= best["cover"] + 1e-9]
             other = other_title_corner(lo.corner("title", els)[0]) if not (els.get("title") or {}).get("position") else None
             c_o, o_cov = None, 1.0
@@ -2466,7 +2466,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                 title_try["corner"] = None
                 if c_t["err"] or "title" not in c_t["placed"] or c_t["cover"] > best["cover"] + 1e-9:
                     continue
-                t_cov2 = lo.covered_fraction(c_t["frame"], c_t["occ"], [c_t["placed"]["title"]["rect"]])
+                t_cov2 = lo.cover_by(c_t, "title", data_geoms, TITLE_COVER_MAX)
                 if t_cov2 <= TITLE_COVER_MAX and (c_o is None or t_cov2 < o_cov - 1e-9):
                     c_o, o_cov, other = c_t, t_cov2, other_                      # the corner that hides the least
             if ok_t:
@@ -2480,7 +2480,7 @@ def _render_fit(H, W, banner_h, data_geoms, data_tree, dt_cfg, dt_size, els, fin
                                                    f"(it covered {t_cov:.0%} in its own corner)")
                 title_try["corner"] = other                  # kept for every later placement of this map
                 best = c_o
-            else:
+            elif lo.covered_fraction(best["frame"], best["occ"], [t_rect]) > TITLE_COVER_MAX:
                 findings.append(f("MAP-CART-045", "WARN", f"the title block sits over {t_cov:.0%} of the data and the map cannot be moved below it without "
                                                           f"losing more than {1 - TITLE_SHRINK_MIN:.0%} of its size; shorten the title or subtitle, or, on the "
                                                           "person's word, move the title (elements.title.position)"))
@@ -2820,12 +2820,12 @@ def _render_body(H, W, banner_h, banner_on, els, findings, fonts, frame, map_rec
                 r_ = placed["detail"]["rect"]
                 dv["figure"]["rect_mm"] = [r_.x0 - map_rect.x0, r_.y0 - map_rect.y0, r_.w, r_.h]
                 if r_.w < 0.995 * dvi.size(dv_cfg, dv["window"], (rep.get("legend_size_mm") or [None])[0])[0]:
-                    rep.setdefault("notes", []).append(f"detail inset drawn {r_.w:.0f} mm wide, where it keeps off the data")
+                    rep.setdefault("notes", []).append(f"detail inset drawn {r_.w:.0f} mm wide, where it keeps off the data" + dvi.narrower(dv_cfg, r_.w))
             xs_, ys_ = frame.to_mm(np.array([dv["window"][0], dv["window"][2]]), np.array([dv["window"][1], dv["window"][3]]))
             closer = float(dv["figure"].get("rect_mm", [0, 0, dv["figure"]["w_mm"]])[2]) / max(abs(float(xs_[1] - xs_[0])), 1e-6)
             if dvi.adds_little(closer, plan.spec) and plan.look != "classic":
                 findings.append(f("MAP-SPEC-005", "WARN", f"the detail inset shows its place only {closer:.1f} times as large as the map does, so it adds little: give "
-                                  "elements.detail.bbox a smaller part of the map, or w_mm a wider inset where there is room", round(closer, 2)))
+                                  "elements.detail.bbox a smaller part of the map, or " + ("the map a larger sheet" if dvi.narrower(dv_cfg, dv["figure"]["w_mm"]) else "w_mm a wider inset where there is room"), round(closer, 2)))
             import schematic as _sch                         # 5.23.0 (cold read of the golden schematic): the inset keeps off the stations,
             if _sch.is_schematic(plan.spec):                 # and the stations' names keep off the lines
                 dv["figure"].update(_sch.keep_off(plan, frame, to_sheet))
@@ -3436,14 +3436,23 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
             over_ = getattr(plan, "_overlay_rects", None) or []
             cands = [c for c in cands if c.kind != "point" or not any(r.x0 <= c.x <= r.x1 and r.y0 <= c.y <= r.y1 for r in over_)]
             n_under = n0_ - n_in - len(cands)
-        res = le.place(cands, lo.rect_of(tpl["map"]), [r for r in taken if id(r) not in skip] if skip else taken, size, 400, floor,
-                       # a circle that says a number is named beside the line it stands on, not on it
-                       cost=cost_ if skip or l.kind == "polygon" else label_ground.cost(plan, frame, to_sheet) if l.role == "proportional" and not classic_ else None)
+        open_ = [r for r in taken if id(r) not in skip] if skip else taken
+        # a name on a dot is set beside the lines its map draws, not on them; over a crowded layer, beside them is not asked
+        ground_ = cost_ if skip or l.kind == "polygon" else label_ground.cost(plan, frame, to_sheet, told=cands, sized=l.role == "proportional") if not classic_ else None
+        res = le.place(cands, lo.rect_of(tpl["map"]), open_, size, 400, floor, cost=ground_)
+        first_ = first_names.ahead(cands, res) if l.kind == "point" and lb.get("priority_field") and lb.get("leaders") is not False and not classic_ else []
+        if first_:
+            res = first_names.settle(plan, cands, first_, res, frame, lo.rect_of(tpl["map"]), open_, size, floor, ground_, ty_, out, taken)
+        if l.kind == "point" and lb.get("leaders") and lb.get("stack") is not False and not classic_ and not first_:
+            res = stacks.in_row(plan, cands, res, frame, lo.rect_of(tpl["map"]), open_, size, floor, ground_, out, taken)
         if getattr(plan, "look", "classic") != "classic" and l.kind == "polygon" and not lb.get("leaders") and (res.dropped_collision or res.dropped_size):
             _over_symbols(cands, res, plan, own, taken, lo.rect_of(tpl["map"]), size, floor, cost_)
         stats["layers"][l.id] = res.as_dict() | ({"in_the_inset": n_in} if n_in else {}) | ({"under_an_element": n_under} if n_under else {})
         if lb.get("leaders"):
             stats["layers"][l.id]["leaders"] = True
+        if res.led:
+            stats["layers"][l.id] |= {"placed": len(res.placed) + len(res.led), "first_with_leader": len(res.led)}
+            said.extend((name_key(c.text), float("nan"), float("nan")) for c in res.led)
         if direct:
             asked = sorted({str(v) for v in l.direct_texts if v is not None})
             stats.setdefault("direct", {})[l.id] = {"asked": asked, "missing": sorted(set(asked) - {p.name for p in res.placed})}
@@ -3453,7 +3462,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                 (l.kind != "point" and lb.get("leaders") and (res.dropped_collision or res.dropped_size)):
             # 5.5.0: a label placed beside its symbol is never drawn again with a leader; it was matched by its text near the
             # symbol, and a long label anchored at its start sat more than 30 mm from it ("Speedwell leaks: both turn back", twice)
-            got_ids = {(p.style or {}).get("_cid") for p in res.placed}
+            got_ids = {(p.style or {}).get("_cid") for p in [*res.placed, *res.led]}
             left = [c for c in cands if (c.style or {}).get("_cid") not in got_ids]
             taken_now = taken + [p.rect.grown(le.PAD_MM) for p in res.placed]
             n_st = 0
@@ -3463,7 +3472,13 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                 # 5.6.0 (Q-06): where the left-out labels crowd, they are set as a column off the cluster with leaders that never cross;
                 # asked for (leaders or stack: true) from two labels, by default from three
                 need = mex.STACK_MIN if (lb.get("leaders") or stack is True) else mex.STACK_MIN + 1
-                svg_st, rects_st, done_st = mex.stack_labels(plan, left, frame, taken_now, size, min_size=need, names=[p.rect for p in res.placed], single=single_)
+                svg_st, rects_st, done_st, joined_ = stacks.column(
+                    lambda some, full, names_: mex.stack_labels(plan, some, frame, full, size, min_size=need, names=names_, single=single_, firm=res.led_boxes),
+                    left, cands, res, taken_now, [*(p.rect for p in res.placed), *res.led_boxes])
+                if joined_:
+                    res.placed = [p for p in res.placed if p not in joined_]
+                    stats["layers"][l.id]["placed"] -= len(joined_)
+                    taken_now = taken + [p.rect.grown(le.PAD_MM) for p in res.placed]
                 if done_st:
                     out.append(svg_st)
                     taken += rects_st
@@ -3472,7 +3487,7 @@ def draw_labels(plan: mp.Plan, frame: lo.Frame, obstacles: list[Rect], fonts: di
                     left = [c for c in left if id(c) not in gone]
                     n_st = len(done_st)
                     stats["layers"][l.id]["stacked"] = n_st
-                    stats["layers"][l.id]["dropped_collision"] -= n_st
+                    stats["layers"][l.id]["dropped_collision"] -= n_st - len(joined_)
                     set_ = {str(c.text) for c in done_st}   # named in the column: on the map after all
                     stats["layers"][l.id]["dropped_texts"] = [x for x in stats["layers"][l.id]["dropped_texts"] if str(x) not in set_]
                     said.extend((name_key(c.text), float("nan"), float("nan")) for c in done_st)
@@ -3700,10 +3715,11 @@ def _with_local_towns(plan, places, window, tier: dict, cfg: dict, about, stats:
     return gpd.GeoDataFrame(pd.concat([places, new], ignore_index=True), geometry=places.geometry.name, crs=plan.crs), set(new["name"])
 
 
-def _place_musts(cands: list, res, map_rect, taken: list, size: float, floor: float, symbols_: list, cost, few: list = (), words: str = "") -> None:
+def _place_musts(cands: list, res, map_rect, taken: list, size: float, floor: float, symbols_: list, cost, few: list = (), words: str = "", title: str = "") -> None:
     """5.29.0: a place the map may not leave out (its capital, its largest towns, one the words name) that found no free ground stands on the
     data, on its halo, clear of the other names; `res` is given it. `few`: the symbols of the layers that are no crowd, each one a thing the map
-    shows: only a place the map's own `words` name may stand on them ("Holborn" hid two of London's 46 venues)."""
+    shows: only a place the map's own `words` name may stand on them ("Holborn" hid two of London's 46 venues), and not one its `title` says: "Seattle" hid
+    a station of the map of Seattle's trains."""
     got = {id(p.style) for p in res.placed}
     left = [c for c in cands if c.priority >= MUST_PRIORITY and id(c.style) not in got]
     if not left:
@@ -3715,7 +3731,7 @@ def _place_musts(cands: list, res, map_rect, taken: list, size: float, floor: fl
         rest = [c for c in left if id(c.style) not in {id(p.style) for p in more.placed}]
         core = [r.grown(-min(r.x1 - r.x0, r.y1 - r.y0) / 4) for r in few]
         more.placed = [*more.placed, *le.place(rest, map_rect, [*names_, *core, *(p.rect.grown(le.PAD_MM) for p in more.placed)], size, 400, floor, cost=cost).placed]
-    said = [c for c in left if few and words and id(c.style) not in {id(p.style) for p in more.placed} and _said_in(str(c.text), words)]
+    said = [c for c in left if few and words and id(c.style) not in {id(p.style) for p in more.placed} and _said_in(str(c.text), words) and not _said_in(str(c.text), title)]
     if said:
         more.placed = [*more.placed, *le.place(said, map_rect, names_ + [p.rect.grown(le.PAD_MM) for p in more.placed], size, 400, floor, cost=cost).placed]
     res.placed = list(res.placed) + list(more.placed)
@@ -4036,8 +4052,8 @@ def admin_names_layer(load):
     parts = []
     if us is not None and len(us):
         u = us.rename(columns={"NAME": "name"}) if "NAME" in us.columns else us
-        u = u.assign(iso_a2="US")
-        parts.append(u[["name", "iso_a2", u.geometry.name]].rename_geometry("geometry") if u.geometry.name != "geometry" else u[["name", "iso_a2", "geometry"]])
+        u = u.assign(iso_a2="US", iso_3166_2=["US-" + str(x) for x in u["STUSPS"]] if "STUSPS" in u.columns else "")
+        parts.append(u[["name", "iso_a2", "iso_3166_2", u.geometry.name]] if u.geometry.name == "geometry" else u[["name", "iso_a2", "iso_3166_2", u.geometry.name]].rename_geometry("geometry"))
     if world is not None and len(world):
         import admin1_now
         w = admin1_now.for_names(world[world["iso_a2"] != "US"] if "iso_a2" in world.columns else world)
@@ -4697,8 +4713,12 @@ def geography_label_candidates(plan, frame, window, tier, only_named: str | None
     # unnamed while a Greenland park was labelled); a group Natural Earth names only by its islands is put at their middle
     msg = str((getattr(plan, "spec", None) or {}).get("message") or "")
     said = np.array([_said_in(n, msg) for n in g["name"].astype(str)], dtype=bool) if msg else np.zeros(len(g), bool)
+    taken_ = {dn.key(x) for x in country_names() | gl.state_names()}
+    # on a map of states the peninsula of Florida is the state's name a second time, in other type; on one of the Pacific it is how Guam is named at all
+    if getattr(plan, "look", "classic") != "classic" and countries_named.named_states(getattr(plan, "region", None)):
+        twice_ = np.array([k == "region" and dn.key(n) in taken_ for n, k in zip(g["name"].astype(str), g["kind"].astype(str), strict=True)], dtype=bool)
+        g, said = g[~twice_], said[~twice_]
     if msg and getattr(plan, "look", "classic") != "classic":
-        taken_ = {dn.key(x) for x in country_names() | gl.state_names()}
         short = np.array([k == "region" and not w and dn.region_said(n, msg, taken_) for n, k, w in zip(g["name"].astype(str), g["kind"].astype(str), said, strict=True)], dtype=bool)
         said = said | short                                # named as the message says it: "Kamchatka" finds room where the whole name does not
         g = g.assign(name=[dn.own_word(n) if q else str(n) for n, q in zip(g["name"], short, strict=True)])
@@ -5608,10 +5628,11 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                                                   "home": (None if "_home" not in sel.columns or sel["_home"].iloc[i] is None else bool(sel["_home"].iloc[i]))},
                                            keep_off=home_off if foreign_ else areas_off if areas_off else subject_off if subject_ is not None and subject_.distance(shapely.Point(x, y)) > COAST_SLACK_MM else None))
         n_said = len({k for k, _x, _y in said})
-        if cfg["places"] == "auto" and n_said >= 5 and tier.get("tier") in ("world", "continental"):
+        few_ = modern and first_names.few_small_areas(plan)
+        if cfg["places"] == "auto" and (n_said >= 5 or few_) and tier.get("tier") in ("world", "continental"):
             # 5.24.2 (run 10, item 29.14): over a map of labelled data places (twenty cities), the reference names never outnumber them: at
             # most half as many, highest first; the capitals had out-numbered the data cities on a world map
-            keep_n = max(3, n_said // 2)
+            keep_n = first_names.BESIDE_FEW if few_ else max(3, n_said // 2)
             allc = sorted(((c, k) for k, cs in groups.items() for c in cs), key=lambda ck: -ck[0].priority)
             kept_ids = {id(c) for c, _k in allc[:keep_n]}
             dropped_ = sum(1 for c, _k in allc if id(c) not in kept_ids)
@@ -5703,7 +5724,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 pstats["outside_left_out"] = pstats.get("outside_left_out", 0) + len(res.placed) - room_
                 res.placed = res.placed[:room_]
             if modern:
-                _place_musts(cands, res, map_rect, taken, size, floor, point_obstacles, data_cost, getattr(plan, "_sparse_point_obstacles", []), cfg.get("_message") or "")
+                _place_musts(cands, res, map_rect, taken, size, floor, point_obstacles, data_cost, getattr(plan, "_sparse_point_obstacles", []), cfg.get("_message") or "", text_lint.title_text(plan.spec) or "")
             if res.dropped_lines and cfg.get("_message"):
                 # 5.25.6 (run 14 item 38): a place the message names ("most of Paris") is named over the lines, on its halo
                 said = [c for c in cands if str(c.text) in set(res.dropped_lines) and _said_in(str(c.text), cfg["_message"])]
@@ -6042,6 +6063,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
             about_shape = gk.on_sheet(about_.shape, plan.crs) if about_ is not None else None
             labelled_areas = dn.areas_named(plan) if modern else 0
             cands = []
+            picked_ = set(plan.region.admin1) if modern and countries_named.named_states(getattr(plan, "region", None)) else set()      # the states the map is of
             for i in np.where(keep)[0]:
                 g = geoms[i]
                 if g is None or g.is_empty:
@@ -6059,7 +6081,8 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     # continental map of one or two countries the neighbours' states are not named
                     astats["foreign"] = astats.get("foreign", 0) + 1
                     continue
-                min_share = ADMIN_MIN_FRAME_SHARE * (OWN_ADMIN_SHARE_K if own_unit else 1.0)
+                mine_ = bool(picked_) and str(adm["iso_3166_2"].iloc[i] if "iso_3166_2" in adm.columns else "") in picked_
+                min_share = 0.0 if mine_ else ADMIN_MIN_FRAME_SHARE * (OWN_ADMIN_SHARE_K if own_unit else 1.0)
                 if share < min_share or share > ADMIN_WHOLE_FRAME_SHARE:
                     continue
                 if getattr(plan, "look", "classic") != "classic":
@@ -6076,13 +6099,16 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                     if free is not None and not free.is_empty and free.area / farea >= ADMIN_MIN_FRAME_SHARE / 2:
                         inside = free
                 a_key = name_key(adm[name_col].iloc[i])
+                if modern and share < ADMIN_SAME_AS_PLACE_SHARE:
+                    a_key = dn.said_longer(a_key, placed_xy, inside)
                 if (share < ADMIN_SAME_AS_PLACE_SHARE or modern and a_key == name_key(str(getattr(getattr(plan, "region", None), "name", "") or ""))
                         ) and a_key in placed_xy and any(inside.contains(shapely.Point(x_, y_)) for x_, y_ in placed_xy[a_key]):
                     # 5.22.0 (run day 3, item 9): Port Said the city and PORT SAID the small governorate round it: one name, the town's (a
                     # large state keeps its name beside its namesake city)
                     astats["same_as_place"] = astats.get("same_as_place", 0) + 1
                     continue
-                p = shapely.point_on_surface(inside)
+                if (p := label_place.point_in(inside)) is None:       # a state at the frame's very edge: nothing of it to name
+                    continue
                 minx, _, maxx, _ = inside.bounds
                 kind_ = str(adm["type_en"].iloc[i]) if modern and "type_en" in adm.columns else ""
                 if kind_.lower() in ADMIN_KINDS and any(inside.distance(shapely.Point(x_, y_)) <= KIND_SAID_MM for x_, y_ in placed_xy.get(a_key, ())):
@@ -6092,7 +6118,7 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                 else:
                     say_ = ""
                 cands.append(le.Candidate(mp.upper_name(str(adm[name_col].iloc[i]) if str(adm["iso_a2"].iloc[i] if "iso_a2" in adm.columns else "") == "US" else mp.admin_unit_name(adm.iloc[i], cfg, name_col)) + mp.upper_name(say_), "area", float(p.x), float(p.y),
-                                          share + (1.0 if modern and _mostly_in(adm.geometry.iloc[i], about_shape) else 0.0), avail_w=maxx - minx,
+                                          share + (1.0 if mine_ or modern and _mostly_in(adm.geometry.iloc[i], about_shape) else 0.0), avail_w=maxx - minx,
                                           weight=500, tracking=track, style={"tier": "admin"}, **({"shape": inside, "on_shape": True} if modern else {})))
             if len(cands) < 2 and tier["tier"] in ("local", "metro"):
                 cands = []                                    # a city map inside one state does not say which state it is in; the title and the locator do
@@ -6113,7 +6139,17 @@ def _gazetteer_names(plan: mp.Plan, frame: lo.Frame, taken: list[Rect], point_ob
                         p.style["size"] = floor
                     if res_b:
                         res.placed = res.placed + res_b.placed
-                astats.update(res.as_dict() | {"candidates": len(cands)})
+                    got_ = {id(p.style) for p in res.placed}
+                    for c in [c for c in left_ if picked_ and id(c.style) not in got_]:
+                        own_ = c.shape if isinstance(c.shape, shapely.Geometry) else None
+                        for x_, y_ in countries_named.beside(own_, le.tm.width_mm(c.text, floor, 500) + c.tracking * len(c.text), floor * PT, [g for g in geoms if g is not None and not g.is_empty]) if own_ is not None else ():
+                            one_ = le.place([replace(c, x=x_, y=y_, shape=None, on_shape=False, avail_w=None)], map_rect, taken + [p.rect.grown(le.PAD_MM) for p in res.placed], floor, 500, floor)
+                            if one_.placed:
+                                one_.placed[0].style["size"] = floor
+                                res.placed = res.placed + one_.placed
+                                break
+                set_ = {p.text for p in res.placed}            # a second pass set some of what the first left out
+                astats.update(res.as_dict() | {"candidates": len(cands), "dropped_texts": [x for x in res.as_dict().get("dropped_texts") or [] if x not in set_]})
                 for p in res.placed:
                     tc_, hc_ = paint(acol, p.x, p.y, rect=p.rect)
                     small_ = (p.style or {}).get("size")

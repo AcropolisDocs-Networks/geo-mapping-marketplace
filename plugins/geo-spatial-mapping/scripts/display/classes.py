@@ -247,7 +247,6 @@ def categorical_candidate(gdf) -> str | None:
 def of_numbers(plan, l, c: dict, field: str, method: str) -> tuple:
     """(the classes of a numeric field, sequential or diverging). The values are divided and scaled first, as the block asks; then the edges
     given are used, or breaks are made, and a diverging scale is centred on its midpoint."""
-    fmt = cf.number_format(c.get("format") or (l.spec.get("legend") or {}).get("format"))
     vals = l.gdf[field].to_numpy(dtype="float64", na_value=np.nan)
     if not np.isfinite(vals).any():
         raise mp.PlanError(f"layer '{l.id}': '{field}' holds no numbers", gc.EXIT_USAGE)
@@ -265,13 +264,15 @@ def of_numbers(plan, l, c: dict, field: str, method: str) -> tuple:
             method = "manual"
             c = l.spec["classification"] = {**c, "method": "manual", "breaks": tb[0]}
             plan.notes.append(f"layer '{l.id}': the divided values have {tb[1]}")
+    form, breaks = cf.year_classes(c.get("format") or (l.spec.get("legend") or {}).get("format"), field, vals, c.get("breaks"))
+    fmt = cf.number_format(form)
     if c.get("edges"):                           # an atlas hands every map the same edges (MAP-CART-014)
         try:
             res = cf.classify_fixed(vals, c["edges"], int(c.get("decimals", 0)), fmt, bool(c.get("integer_data")), str(c.get("label_style") or "auto"), method=f"{method.replace('_', ' ')}, edges shared across the atlas")
         except cf.ClassifyError as ex:
             raise mp.PlanError(f"layer '{l.id}': {ex}", gc.EXIT_USAGE) from None
     else:
-        res = cf.classify(vals, method, int(c.get("classes", default_classes())), c.get("breaks"), fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING), label_style=str(c.get("label_style") or "auto"))
+        res = cf.classify(vals, method, int(c.get("classes", default_classes())), breaks, fmt, rounding=c.get("rounding", cf.DEFAULT_ROUNDING), label_style=str(c.get("label_style") or "auto"))
     midpoint = c.get("midpoint")
     if midpoint is None:
         midpoint = temperature_zero(plan, l, c, field, vals)
@@ -662,7 +663,7 @@ def cells(plan, l, res) -> None:
             items[0]["label"] = str((ly.get("legend") or {}).get("empty_label") or "None (not drawn)")
     if info.get("resolution") is not None:
         km2 = info.get("cell_km2")
-        size = f"{km2:.1f}" if km2 and km2 >= 1 else f"{km2:.2f}"
+        size = f"{km2:.1f}".removesuffix(".0") if km2 and km2 >= 1 else f"{km2:.2f}"
         from display import layer_style
         block["note"] = layer_style.and_said(block.get("note"), f"Each cell covers about {size} km²")
         l.legend_block = block

@@ -110,6 +110,22 @@ def fill_template(t: str, variant: str, entry_id: str = "") -> str:
     return t.format(**{f: (variant.upper() if f.isupper() else variant) for f in fields})      # 5.2.0: {ISO3} takes the code in capitals
 
 
+def kind_url(entry: dict, variant: str) -> str | None:
+    """The address of a variant that names more than its area: `wa-od-2024` is Washington's origin and destination file of 2024, where the entry lists its
+    files by kind (delivery.variant_kinds). None for a bare area code, which the entry's own url_template reads."""
+    d = entry.get("delivery") or {}
+    kinds = d.get("variant_kinds")
+    code, *rest = str(variant).split("-")
+    if not rest or not isinstance(kinds, dict):
+        return None
+    year = next((x for x in rest if re.fullmatch(r"(19|20)\d\d", x)), str(d.get("default_year") or ""))
+    named = [x for x in rest if x != year]
+    if len(named) > 1 or named and named[0] not in kinds or not VARIANT.match(code):
+        raise FetchError(f"{entry['id']}: '{variant}' is not one of its files; a variant is the area's code, then {' or '.join(kinds)}, then a year "
+                         f"({code}-{next(iter(kinds))}-{year})", gc.EXIT_USAGE)
+    return fill_template(str(kinds[named[0] if named else next(iter(kinds))]).replace("{year}", year), code, entry["id"])
+
+
 def split_variant(entry: dict, variant: str | None) -> tuple[str | None, str | None]:
     """5.2.0: (code, level) of a variant. An entry kept as one file a country with a layer for each admin level (delivery.layer_template)
     takes `ken-adm1`: the code names the file, the level the layer; with no level the entry's default_level is read."""
@@ -131,12 +147,13 @@ def normalise_variant(entry: dict, variant: str | None, level: str | None) -> tu
         n = re.sub(r"\D", "", str(level))
         if n:
             return f"{v}-adm{int(n)}", None
-    if v and v.isdigit() and "{st}" in str(d.get("url_template")):
+    if v and re.match(r"\d+(-|$)", v) and "{st}" in str(d.get("url_template")):
         # an address that spells an area by its letters: the code its country's files number it by is turned into them (04 is az)
         import country_profile as cp
         import resolve_needs
         lands = [c for g in resolve_needs.tagged(entry)["geography"] for c in [cp.iso2(g)] if c]
-        v = next((a.split("-")[1].lower() for a in [cp.area_of(c, v) for c in lands] if a), v)
+        area, dash, rest = v.partition("-")
+        v = next((a.split("-")[1].lower() for a in [cp.area_of(c, area) for c in lands] if a), area) + dash + rest
     return v, level
 
 
@@ -163,6 +180,9 @@ def source_url(entry: dict, variant: str | None) -> tuple[str, bool]:
         t = d.get("url_template")
         if not t:
             raise FetchError(f"{entry['id']} has no per-variant file; fetch it without --variant", gc.EXIT_USAGE)
+        by_kind = kind_url(entry, variant)
+        if by_kind:
+            return by_kind, False
         if not VARIANT.match(variant):
             raise FetchError(f"variant '{variant}' is not a plain code such as a state FIPS (04) or an MCC (310)", gc.EXIT_USAGE)
         return fill_template(t, variant, entry["id"]), False

@@ -231,6 +231,31 @@ def count_style(d: dict) -> dict | None:
     return {"role": "choropleth", "value_field": field, "classification": {"method": "auto"}, "legend": {"title": title[:1].upper() + title[1:]}}
 
 
+def points_twice(layers: list[dict], spec_dir: Path) -> list[str]:
+    """A point layer whose every point stands in another one (the stations of today, handed in for the walk to them, beside today's and the planned ones)
+    is drawn once, by the fuller layer: beneath it, its dots tinted the ones over them. An op still reads it by its id."""
+    import geo_io
+    import geom as gk
+    have = []
+    for ly in layers:
+        p = (ly.get("source") or {}).get("path")
+        if ly.get("role") != "points" or not p or str(p).lower().endswith(".zip"):
+            continue
+        try:
+            g = gk.measure(geo_io.read((Path(spec_dir) / p).resolve(), layer=(ly.get("source") or {}).get("layer")).gdf, 4326)
+        except Exception:  # noqa: BLE001 - a file that cannot be read is said by the draft
+            continue
+        have.append((ly, {(round(q.x, 5), round(q.y, 5)) for q in g.geometry if q is not None and not q.is_empty and q.geom_type == "Point"}))
+    said = []
+    for a, pa in have:
+        b = next((b for b, pb in have if b is not a and pa and pa < pb), None)
+        if b is not None and "include" not in (a.get("legend") or {}) and "draw" not in a and not a.get("value_field"):
+            a["draw"] = False
+            a.setdefault("why", f"compose: every one of its points is in {b['id']}, which draws them")
+            said.append(f"{a['id']}: not drawn, every one of its points is in {b['id']} too")
+    return said
+
+
 def carry_join_provenance(job: dict, layers: list[dict], spec_dir: Path) -> list[str]:
     """A layer's `join.table` that is a file of the job takes that file's record as `join.provenance` when it has none. -> what was said."""
     said = []

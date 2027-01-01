@@ -10,7 +10,7 @@ description: >
 Read this to answer "what data do we have?" or to explain why a source behaves as it does. The tables are generated from the
 library at build time, so they always match the entries; do not edit them by hand. For a ranked answer to a specific need use `geo-find-data`.
 
-Library: 296 entries (293 active); basemap-provider 18, boundary 54, boundary-derived 2, context 41, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 56, statistic 26, symbol-set 1, template 6, terrain 20.
+Library: 303 entries (300 active); basemap-provider 18, boundary 58, boundary-derived 2, context 43, crosswalk 1, gazetteer 13, infrastructure 25, map-type 31, palette 2, public-service 57, statistic 26, symbol-set 1, template 6, terrain 20.
 
 ### Usable now
 
@@ -28,6 +28,10 @@ Library: 296 entries (293 active); basemap-provider 18, boundary 54, boundary-de
 | `ref.boundary.mx.state.inegi2023` | Mexican states (INEGI Marco Geoestadístico 2023) | Instituto Nacional de Estadística y Geografía (INEGI), December 2023 | downloaded on first use | attribution | CVE_ENT (string, 2 chars) |
 | `ref.boundary.uk.admin.os-boundary-line` | Boundary-Line: administrative and electoral boundaries of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | downloaded on first use | attribution | Census_Code (string) |
 | `ref.boundary.uk.lad.ons` | ONS local authority districts, December 2024 (UK, ultra generalised) | Office for National Statistics, December 2024 | web service | open | LAD24CD (string, 9 chars) |
+| `ref.boundary.us-ca.protected.state-parks` | California state park boundaries | California State Parks, live layer, read 2027-01-01 | downloaded on first use | restricted | UNITNAME (string) |
+| `ref.boundary.us-fl.protected.state-parks` | Florida state park boundaries | Florida Department of Environmental Protection, live layer, read 2027-01-01 | downloaded on first use | restricted | SITE_NAME (string) |
+| `ref.boundary.us-tx.protected.state-parks` | Texas state park boundaries | Texas Parks and Wildlife Department, live layer, read 2027-01-01 | downloaded on first use | restricted | ParkName (string) |
+| `ref.boundary.us-wa.protected.state-parks` | Washington state park boundaries | Washington State Parks and Recreation Commission, live layer, read 2027-01-01 | downloaded on first use | restricted | ParkName (string) |
 | `ref.boundary.us.aiannh.cb500k` | US American Indian, Alaska Native and Native Hawaiian areas, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 4 chars) |
 | `ref.boundary.us.block-group.cb500k` | US block groups, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 12 chars) |
 | `ref.boundary.us.cbsa.cb500k` | US metropolitan and micropolitan areas, 1:500,000 (Census cartographic boundary) | US Census Bureau, 2025 | downloaded on first use | public-domain | GEOID (string, 5 chars) |
@@ -77,6 +81,8 @@ Library: 296 entries (293 active); basemap-provider 18, boundary 54, boundary-de
 | `ref.context.uk.built-up.os-open-built-up-areas` | OS Open Built Up Areas: towns and cities of Great Britain as areas | Ordnance Survey, 2026-04 | downloaded on first use | attribution | gsscode (string) |
 | `ref.context.uk.greenspace.os-open-greenspace` | OS Open Greenspace: parks, playing fields and other green spaces of Great Britain | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
 | `ref.context.uk.rivers.os-open-rivers` | OS Open Rivers: watercourses of Great Britain (Ordnance Survey) | Ordnance Survey, 2026-10 | downloaded on first use | attribution |  |
+| `ref.context.us-ca.hazard.fire-perimeters` | California wildfire perimeters by year | CAL FIRE, Fire and Resource Assessment Program, through 2025 | web service | restricted |  |
+| `ref.context.us-wa.hazard.fire-perimeters` | Washington wildfire perimeters by year | Washington State Department of Natural Resources, Wildfire Division, through 2025 | web service | restricted |  |
 | `ref.context.us.hazard.fema-nfhl` | FEMA National Flood Hazard Layer (flood hazard zones) | FEMA, effective NFHL (continuously updated as studies take effect) | web service | public-domain |  |
 | `ref.context.us.hydrography.nhd` | National Hydrography Dataset, best resolution (staged products of The National Map) | US Geological Survey, National Geospatial Program, final NHD, staged 2023 (each file names its publication date) | downloaded on first use | public-domain |  |
 | `ref.context.us.hydrography.nhdplus-hr` | National Hydrography Dataset Plus High Resolution (USGS map service) | US Geological Survey, The National Map, NHDPlus HR, data refreshed October 2022 | web service | public-domain |  |
@@ -179,6 +185,7 @@ Library: 296 entries (293 active); basemap-provider 18, boundary 54, boundary-de
 | `ref.public-service.us-fl.gis.fgio` | Florida Geospatial Open Data Portal (FGIO) and FGDL | Florida Geospatial Open Data Portal, live portal | web service | open |  |
 | `ref.public-service.us-tx.gis.txgio` | Texas Geographic Information Office (TxGIO, formerly TNRIS) | Texas Geographic Information Office, live portal | web service | open |  |
 | `ref.public-service.us-wa.gis.geo-wa` | Washington State Geospatial Open Data Portal (geo.wa.gov) | Washington State Geospatial Open Data Portal, live portal | web service | open |  |
+| `ref.public-service.us-wa.transit.king-county-metro` | King County Metro GTFS (buses, water taxi, Seattle Streetcar) | King County Metro, current GTFS (service periods) | you supply the file | restricted |  |
 | `ref.public-service.us-wa.transit.onebusaway-pugetsound` | OneBusAway Puget Sound API (stops, arrivals, live vehicles) | Sound Transit and King County Metro (OneBusAway Puget Sound), live | web service, your own key needed (/geo-spatial-mapping:map-credentials) | restricted |  |
 | `ref.public-service.us-wa.transit.sound-transit` | Sound Transit GTFS (Link light rail, Sounder, T Line, ST Express) | Sound Transit, current GTFS (service periods) | you supply the file | restricted |  |
 | `ref.public-service.us.broadband.fcc-bdc-api` | FCC Broadband Data Collection public data API | Federal Communications Commission, per as-of date | web service, your own key needed (/geo-spatial-mapping:map-credentials) | public-domain |  |

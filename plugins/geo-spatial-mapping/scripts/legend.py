@@ -227,6 +227,8 @@ def proportional_block(layer: dict, tokens: dict, values: list[float], radius_fo
         keys = [lo, mid, hi]
     else:
         keys = nice_key_values(lo, hi, int((layer.get("legend") or {}).get("count", 3)))
+        if not (layer.get("legend") or {}).get("count"):
+            keys = common_size(values) + keys if common_size(values, keys[0]) else keys
     items = [{"label": fmt(v), "shape": "circle", "size_mm": 2 * radius_for(v), "fill": color, "stroke": tokens["background"], "value": v}
              for v in keys]
     out = {"layer": layer["id"], "title": _layer_title(layer), "kind": "proportional", "items": items, "note": _note(layer)}
@@ -234,6 +236,17 @@ def proportional_block(layer: dict, tokens: dict, values: list[float], radius_fo
         out["nested"] = True
         out["ring"] = tokens["label"]
     return out
+
+
+def common_size(values, smallest: float | None = None) -> list[float]:
+    """The round value nearest the middle one, where the key's `smallest` is many times larger: a key that began at 50,000 acres said nothing of a map whose
+    circles are mostly parks of 3,000."""
+    vals = sorted(float(v) for v in values if v and v > 0)
+    mid = vals[len(vals) // 2] if vals else 0.0
+    if not mid or smallest is not None and mid * _limits.get("size_key_common_apart_min") > smallest:
+        return []
+    e = math.floor(math.log10(mid))
+    return [min(_ladder(e - 1, e + 1), key=lambda c: abs(math.log(c / mid)))]
 
 
 LINE_ENTRY_WRAP_CHARS = 28     # 5.5.0 (Q-05): a line layer's key entry longer than this wraps beside its swatch

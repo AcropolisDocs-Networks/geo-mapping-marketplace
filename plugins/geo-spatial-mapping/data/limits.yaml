@@ -1219,6 +1219,34 @@ limits:
     side: max
     value: 48
 
+  phone_key_note_chars:
+    says: The longest note on what a layer leaves out that a phone's small key carries.
+    unit: count
+    side: max
+    value: 60
+    read_by: [webmap_key.NOTE_CHARS]
+
+  few_areas_max:
+    says: This many areas or fewer, all small in the frame, are easily lost among the names of a country's cities.
+    unit: count
+    side: max
+    value: 6
+    read_by: [display.first_names.FEW]
+
+  few_areas_share_max:
+    says: The share of the frame a few areas fill at most where a continent's cities would outnumber and hide them.
+    unit: share
+    side: max
+    value: 0.005
+    read_by: [display.first_names.FEW_SHARE]
+
+  names_beside_few_max:
+    says: The most cities named on a map of a continent whose subject is a few small areas.
+    unit: count
+    side: max
+    value: 12
+    read_by: [display.first_names.BESIDE_FEW]
+
   phone_key_title_chars:
     says: The longest title of a phone key's block, which wraps in two lines.
     unit: count
@@ -2181,6 +2209,207 @@ limits:
     value: 0.6
     read_by: [display.label_ground.LINE_COST]
 
+  hinted_hue_deg_max:
+    says: How far from the hue its data or name gives a class's colour may move to stand apart from another class.
+    unit: angle
+    side: max
+    value: 45
+    read_by: [display.class_colours.HINT_HUE]
+
+  amber_hue_gain_min:
+    says: How much nearer than every palette colour the brand's amber must lie to a class's own hue to be drawn for it.
+    unit: angle
+    side: min
+    value: 8
+    read_by: [display.class_colours.AMBER_GAIN]
+
+  flow_even_spread_max:
+    says: How far the largest flow may stand over the middle one for its widths to be classed in even steps.
+    unit: times
+    side: max
+    value: 5
+    read_by: [flow_look.EVEN_SPREAD]
+
+  page_lines_read_max:
+    says: The most lines of kinds a page's names keep off; more are a network.
+    unit: count
+    side: max
+    value: 300
+    read_by: [page_names.LINES_READ_MAX]
+
+  page_place_on_line_share:
+    says: How near a line a place's dot stands on it, as a share of the lines' extent.
+    unit: share
+    side: max
+    value: 0.006
+    read_by: [page_names.ON_LINE_SHARE]
+
+  network_site_snap_km:
+    says: How far a site may stand from a vertex of the network it is joined to.
+    unit: km
+    side: max
+    value: 0.025
+
+  network_site_snap_far_km:
+    says: The same where the plain reach leaves out half the sites or more.
+    unit: km
+    side: max
+    value: 0.15
+
+  page_screen_wide:
+    says: How much wider than it is high the view of a tall map may be on a wide screen, its margins counted.
+    unit: ratio
+    side: min
+    value: 3.2
+    read_by: [page_frame.SCREEN_WIDE]
+
+  page_screen_high:
+    says: The same for the height of a wide map's view on a phone.
+    unit: ratio
+    side: min
+    value: 3.0
+    read_by: [page_frame.SCREEN_HIGH]
+
+  size_key_common_apart_min:
+    says: A size key gets a circle of the middle value where its smallest is at least this many times that value.
+    unit: times
+    side: min
+    value: 5
+
+  transit_station_size_pt:
+    says: compose draws the stations of a rail feed as white dots of this size.
+    unit: pt
+    side: min
+    value: 4.5
+    read_by: [compose_transit.STATION_PT]
+
+  point_seen_min_mm:
+    says: A point symbol a reader can find and tell apart; a layer of few points is not drawn smaller because some of them touch.
+    unit: mm
+    side: min
+    value: 1.4
+    rule: MAP-CART-031
+    read_by: [look_lint.POINT_MIN_MM, display.layer_style.FEW_MIN_MM]
+
+  point_size_few_max_n:
+    says: A point layer with at most so many points is a layer of few points.
+    unit: count
+    side: max
+    value: 100
+    read_by: [display.layer_style.FEW]
+
+  caption_narrow_share:
+    says: A video's caption that would lie over a mark it names is set again in lines no wider than this share of the map.
+    unit: share
+    side: max
+    value: 0.34
+    read_by: []
+
+  page_name_areas_max:
+    says: A page moves the names of states and rivers off its own areas where it has at most this many.
+    unit: count
+    side: max
+    value: 20000
+    read_by: []
+
+  page_name_clear_gain:
+    says: A state's or a river's name on a page moves to a clearer place when that frees at least this share of the name.
+    unit: share
+    side: min
+    value: 0.05
+    read_by: []
+
+  page_name_spots_side:
+    says: A page tries this many places for a state's name across it and as many up it.
+    unit: count
+    side: max
+    value: 9
+    read_by: []
+
+  grey_chroma_max:
+    says: A colour of less chroma than this is a grey, with no hue to compare with the one a name asks for.
+    unit: share
+    side: max
+    value: 0.04
+    read_by: []
+
+  year_first_min:
+    says: The earliest whole number a column called a year holds.
+    unit: year
+    side: min
+    value: 1000
+    read_by: []
+
+  year_last_max:
+    says: The latest whole number a column called a year holds.
+    unit: year
+    side: max
+    value: 2199
+    read_by: []
+
+  name_column_rounds_max:
+    says: The column of names beside a crowded part is set again this many times at most, each time with the names its leaders struck.
+    unit: count
+    side: max
+    value: 3
+    read_by: [display.stacks.ROUNDS]
+
+  search_weak_shown_max:
+    says: Of a place's own portal, a search shows this many finds that hold few of its words when none holds most.
+    unit: count
+    side: max
+    value: 3
+    read_by: [catalog_search.WEAK_SHOWN]
+
+  point_ring_seen_mm:
+    says: A white dot reads by its dark ring where the ring is at least this wide.
+    unit: mm
+    side: min
+    value: 0.3
+    read_by: []
+
+  said_area_close_px:
+    says: Notches and gaps of an area a caption names are closed up to twice this far in the line round it (at 1920 px across).
+    unit: px
+    side: max
+    value: 5
+    read_by: [display.said_areas.CLOSE_PX]
+
+  transit_behind_width_pt:
+    says: The width of bus routes and area borders composed behind the rail lines of a transit map.
+    unit: pt
+    side: max
+    value: 0.5
+    read_by: [compose_transit.BEHIND_PT]
+
+  transit_lines_coloured_max:
+    says: The most lines of a rail network compose gives a colour each.
+    unit: count
+    side: max
+    value: 8
+    read_by: [compose_transit.LINES_MAX]
+
+  transit_areas_reach_times:
+    says: How many times the network's box the areas beside it may cover before a transit map is framed on the network.
+    unit: times
+    side: max
+    value: 1.5
+    read_by: [compose_transit.REACH]
+
+  label_leader_far_mm:
+    says: The farthest a name with a leader stands from its dot.
+    unit: mm
+    side: max
+    value: 17.0
+    read_by: [map_extras.LEADER_FAR_MM]
+
+  label_line_behind_cost_max:
+    says: What a line of a supporting layer under a name costs its place, against a place full of dots.
+    unit: share
+    side: max
+    value: 0.2
+    read_by: [display.label_ground.BEHIND_COST]
+
   label_ground_vertices_max:
     says: The vertices past which the lines and small areas under a name are not weighed.
     unit: count
@@ -3060,6 +3289,55 @@ limits:
     side: max
     value: 0.3
     read_by: [views_anim.FADE_OVER]
+
+  caption_stay_ground_max:
+    says: How much more of its box than at the best place a caption may lay on the map's subject to stay where the last one stood.
+    unit: share
+    side: max
+    value: 0.005
+    read_by: [views_anim.CAPTION_STAY_GROUND]
+
+  shore_gap_max:
+    says: How far apart a state's generalized coast and the shore the map draws may run and still be taken as one coast.
+    unit: km
+    side: max
+    value: 8
+    read_by: [display.on_shore.REACH_KM]
+
+  border_strip_share_min:
+    says: Land beside a state that is at least this share of the largest gap between two coasts wide is a neighbour's and no gap.
+    unit: share
+    side: min
+    value: 0.9
+    read_by: [display.on_shore.FULL]
+
+  same_unit_share_min:
+    says: A state or country that shares this much of the smaller of the two shapes is the study area itself, or holds it; with less it is a neighbour.
+    unit: share
+    side: min
+    value: 0.5
+    read_by: [display.on_shore.OWN]
+
+  dot_on_line_mm_max:
+    says: A dot this near a line of the data stands on it, as a station does.
+    unit: mm
+    side: max
+    value: 0.8
+    read_by: [display.label_ground.ON_LINE_MM]
+
+  dots_on_line_share_min:
+    says: A layer of lines joins the named dots when at least this share of them stands on it, and then their names keep off it.
+    unit: share
+    side: min
+    value: 0.5
+    read_by: [display.label_ground.JOINED]
+
+  label_line_run_cost_max:
+    says: What the length of line under a name adds to the cost of its place, at most, so that of two places on a line the one with less of it is taken.
+    unit: ratio
+    side: max
+    value: 0.2
+    read_by: [display.label_ground.RUN_COST]
 
   caption_on_subject_cost:
     says: The names a caption that lies wholly on the ground the map is about counts as covering.

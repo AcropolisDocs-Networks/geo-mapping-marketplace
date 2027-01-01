@@ -1,0 +1,75 @@
+id: ref.public-service.us-wa.transit.king-county-metro
+type: public-service
+rev: 1
+status: active
+title: King County Metro GTFS (buses, water taxi, Seattle Streetcar)
+summary: 'King County Metro''s schedule feed (GTFS) for Seattle and King County: 142 routes and 6,271 stops with route shapes.'
+tags:
+  geography:
+  - us-wa
+  level:
+  - line
+  - site
+  domain:
+  - transport
+  use_for:
+  - site-map
+  - context-basemap
+  avoid_for:
+  - engineering-grade
+  scale:
+  - regional
+  - metro
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - irregular
+  tier:
+  - T2
+  license_class:
+  - restricted
+  quality:
+  - authoritative
+use_when:
+- 'A Seattle-area map with bus routes and stops: download https://metro.kingcounty.gov/GTFS/google_transit.zip and read it with gtfs.py.'
+- 'Walking or transit reach in King County: with the Sound Transit feed it holds nearly every stop.'
+avoid_when:
+- 'Link and Sounder lines and stations: the Sound Transit entry holds them.'
+- 'A product or app named after the agency: the terms reserve the agencies'' names and marks.'
+delivery:
+  mode: user-supplied
+  format: GTFS (zip)
+  note: One zip, 11 MB on 2027-01-01 (feed FAL26-161.8, 2026-12-17 to 2027-03-26). Downloading means agreeing to the Transit Data Terms of Use of the Puget
+    Sound agencies.
+source:
+  publisher: King County Metro
+  product: GTFS schedule feed
+  url: https://metro.kingcounty.gov/GTFS/google_transit.zip
+url_verified_on: '2027-01-01'
+vintage:
+  current: current GTFS (service periods)
+  cadence: irregular
+license:
+  class: restricted
+  redistribute_ok: false
+  commercial_ok: true
+  bulk_ok: true
+  attribution_text: 'Transit data: King County Metro.'
+  note: 'Transit Data Terms of Use (read 2027-01-01): a limited, revocable licence to use the data in any way except with malicious or criminal intent or
+    to share personal information; passing the data on needs these terms with it and the data unchanged and current (so redistribute_ok is false here);
+    a credit naming the agency is allowed, not required; agency names and marks may not be used in a business or app name.'
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2027-01-01'
+  verify_by: '2027-04-01'
+  check:
+    kind: http_head
+    url: https://metro.kingcounty.gov/GTFS/google_transit.zip
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2027-01-01'
+    note: 'Added: the feed downloaded and read (142 routes, 6,271 stops) and the terms read on 2027-01-01.'

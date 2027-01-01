@@ -21,6 +21,10 @@ from display import names as dn
 DOTS_FULL = int(limits.get("label_dots_under_max"))   # this many dots of a crowded layer under a name make its place as bad as one can be
 SMALL_AREA = limits.get("label_hides_area_max")   # an area smaller than this many times the name's box is hidden by it
 LINE_COST = limits.get("label_line_cost_max")
+ON_LINE_MM = limits.get("dot_on_line_mm_max")
+JOINED = limits.get("dots_on_line_share_min")
+RUN_COST = limits.get("label_line_run_cost_max")
+BEHIND_COST = limits.get("label_line_behind_cost_max")
 COORDS_MAX = int(limits.get("label_ground_vertices_max"))   # past this many vertices the lines and the small areas are not weighed
 SEEN_FILL = limits.get("fill_seen_strength_min")
 SPOTS, ON_AREAS = limits.get("name_ground_spots"), limits.get("name_ground_share_min")      # five points fell in the gaps of a travel-time area
@@ -116,9 +120,19 @@ def ink_over(ground: str, whole: bool, own: str, t: dict, base: str) -> tuple[st
     return got if whole or got[0] != t["background"] else (t["label"], t["background"], WIDE_HALO)
 
 
-def cost(plan, frame, to_sheet, *, lines: bool = True):
+def _through(lines: list, dots: list) -> bool:
+    """Whether the lines join the dots: at least half of them stand on one."""
     import shapely
-    dots, small, wires, bounds = [], [], [], []
+    near = shapely.distance(shapely.union_all(lines), shapely.points([(c.x, c.y) for c in dots]))
+    return float(np.mean(near <= ON_LINE_MM)) >= JOINED
+
+
+def cost(plan, frame, to_sheet, *, lines: bool = True, told: list = (), sized: bool = False):
+    """`told`: the dots of the names, where they are the data's own. They keep off a line that runs through them (a station's), not off a border that is only
+    near them: to clear one by a letter, Prishtina's name took the room of Kosovo's. They look farther for a clear place than the ground's names, which
+    would take the room of one another. `sized`: the dots are circles that say a number, whose names keep off all of the data."""
+    import shapely
+    dots, small, wires, pull, bounds = [], [], [], [], []
     n = 0
     for l in _data(plan, played=True):
         if l.kind == "raster" or getattr(l, "emphasis", "primary") == "background":
@@ -134,8 +148,9 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
             bounds += g                                    # areas drawn as bounds alone hide under no name: their lines strike through it
         elif l.kind == "polygon":
             small += g
-        elif lines:
+        elif lines and (not told or sized or _through(g, told)):
             wires += g
+            pull += [BEHIND_COST if getattr(l, "emphasis", "primary") == "supporting" else LINE_COST] * len(g)     # a bus route behind the metro hides less of a name's place than the metro
     if dots:
         dots = list(shapely.points(shapely.get_coordinates(dots)))
     t_dot = shapely.STRtree(dots) if dots else None
@@ -144,7 +159,7 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
     size = shapely.area(np.asarray(small, dtype=object)) if small else np.array([])
     edges = shapely.boundary(np.asarray(bounds, dtype=object)) if bounds else None
     t_edge = shapely.STRtree(edges) if bounds else None
-    if t_dot is None and t_wire is None and t_small is None and t_edge is None:
+    if t_dot is None and t_wire is None and t_small is None and t_edge is None or told and not sized and t_wire is None:
         return None
 
     def of(r) -> float:
@@ -152,8 +167,10 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
         out = 0.0
         if t_dot is not None:
             out += min(1.0, len(t_dot.query(b, predicate="intersects")) / DOTS_FULL)
-        if t_wire is not None and len(t_wire.query(b, predicate="intersects")):
-            out += LINE_COST
+        if t_wire is not None and len(hit := t_wire.query(b, predicate="intersects")):
+            # of two places on a line, the one with less line under the name: Bellevue's stood along its own flow, the thickest of the map
+            run = float(shapely.length(shapely.intersection(np.asarray(wires, dtype=object)[hit], b)).sum())
+            out += max(pull[i] for i in hit) + RUN_COST * bool(told) * min(1.0, run / (r.x1 - r.x0 + r.y1 - r.y0))
         if t_edge is not None:
             hit = t_edge.query(b, predicate="intersects")
             if len(hit):                                   # each bound is two areas' edge; a mesh under the whole name is as bad as a line through it
@@ -166,4 +183,5 @@ def cost(plan, frame, to_sheet, *, lines: bool = True):
                 got = np.asarray([small[i] for i in hit], dtype=object)
                 out += float(np.max(shapely.area(shapely.intersection(shapely.make_valid(got), b)) / np.maximum(size[hit], 1e-9)))
         return round(out, 3)
+    of.told = bool(told) and t_wire is not None
     return of

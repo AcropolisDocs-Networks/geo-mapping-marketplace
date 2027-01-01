@@ -65,3 +65,5 @@
 - {host: prd-tnm.s3.amazonaws.com,       url: "https://prd-tnm.s3.amazonaws.com/",              class: data}
 - {host: data.source.coop,               url: "https://data.source.coop/fused/fsq-os-places/README.md", class: data}
 - {host: download.geofabrik.de,          url: "https://download.geofabrik.de/index-v1-nogeom.json", class: data}
+# 5.34.0: the wildfire outlines of Washington State behind the shipped profile wadnr-wildfire; answered from a person's computer on 2027-01-01.
+- {host: gis.dnr.wa.gov,                 url: "https://gis.dnr.wa.gov/site3/rest/services?f=json", class: service}

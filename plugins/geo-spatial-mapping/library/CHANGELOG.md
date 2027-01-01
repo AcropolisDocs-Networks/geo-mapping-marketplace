@@ -2,6 +2,19 @@
 
 GENERATED from the `maintenance.changelog` of every entry; do not edit by hand.
 
+## 2027-01-01
+
+- `ref.boundary.us-ca.protected.state-parks` rev 1: Added: the layer and its item page read on 2027-01-01 (462 units).
+- `ref.boundary.us-fl.protected.state-parks` rev 1: Added: the layer and its item page read on 2027-01-01 (179 units).
+- `ref.boundary.us-tx.protected.state-parks` rev 1: Added: the layer and its item page read on 2027-01-01 (117 units).
+- `ref.boundary.us-wa.protected.state-parks` rev 1: Added: the layer and its item page read on 2027-01-01 (207 units).
+- `ref.context.us-ca.hazard.fire-perimeters` rev 1: Added: the layer and its item page read on 2027-01-01 (8,892 outlines since 2000).
+- `ref.context.us-wa.hazard.fire-perimeters` rev 1: Added: the layer and its item page read on 2027-01-01 (2,454 outlines since 2000).
+- `ref.infrastructure.us.road.tiger-all` rev 2: A variant names the year too (53033-2026); the 2026 county file of King County was read on 2027-01-01.
+- `ref.infrastructure.us.road.tiger-prisec` rev 3: A variant names the year too (53-2026); the 2026 county file of King County was read on 2027-01-01.
+- `ref.public-service.us-wa.transit.king-county-metro` rev 1: Added: the feed downloaded and read (142 routes, 6,271 stops) and the terms read on 2027-01-01.
+- `ref.statistic.us.lodes.lehd` rev 3: A variant names the file and the year (wa-od-2024, wa-xwalk): the 2024 Washington origin-destination, workplace and crosswalk files were read on 2027-01-01.
+
 ## 2026-12-31
 
 - `ref.infrastructure.us.hifld.cell-tower` rev 3: holds_only added, the line a map's key carries.

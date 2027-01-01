@@ -60,6 +60,15 @@ def _times(text: str, forms: list[str]) -> int:
     return n
 
 
+def _once(r: dict) -> int:
+    """How many times one credit names its holder: in the wording the licence asks for, and again in the title of what is drawn, which the note prints
+    behind it ("Société de transport de Montréal (STM), CC BY 4.0 (STM Montréal GTFS)")."""
+    forms = _forms(r)
+    titles = [re.sub(rf"^{re.escape(str(r['holder']))}\s*[:,]\s*", "", str(x)) for x in r.get("sources") or []]
+    words = max([0, *(_times(x, forms) for x in r.get("wording") or [])])
+    return max(1, *(_times(x, forms) for x in [*(r.get("short") or []), *(r.get("sources") or []), r["holder"]]), words + max([0, *(_times(x, forms) for x in titles)]))
+
+
 def _note(part: dict) -> str:
     """The credits of the source note alone: its lines without the notices."""
     text = " ".join(part.get("printed") or [])
@@ -81,7 +90,7 @@ def credits(part: dict, where: str = "") -> list[dict]:
         n = max(_times(text, _forms(r)) - within, 1 if whole or within else 0)
         if not n:
             out.append(finding("MAP-INV-301", f"{on}: {r['holder']} is not in the source note", {"holder": r["holder"], "layers": r.get("layers")}))
-        elif n > max(1, *(_times(x, _forms(r)) for x in [*(r.get("wording") or []), *(r.get("short") or []), *(r.get("sources") or []), r["holder"]])):
+        elif n > _once(r):
             out.append(finding("MAP-INV-301", f"{on}: {r['holder']} is named {n} times in the source note", {"holder": r["holder"], "times": n}))
         if r.get("required") and r.get("wording") and not whole and not any(" ".join(s.split()).rstrip(".") in text for s in r.get("short") or []):
             out.append(finding("MAP-INV-303", f"{on}: the wording {r['holder']} requires is not printed as written: {r['wording'][0][:160]}", {"holder": r["holder"]}))

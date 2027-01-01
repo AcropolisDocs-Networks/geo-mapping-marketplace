@@ -29,6 +29,12 @@ TECH = {"5GNR": "5GNR", "5G": "5GNR", "5G-NR": "5GNR", "4GLTE": "4GLTE", "LTE": 
 NAME = re.compile(r"bdc_(?P<fips>\d{2})_(?P<prov>\d+)_(?P<tech>[0-9A-Z]+)_(?P<speed>\d+_\d+)_mobile_broadband_h3_(?P<rest>.*)\.gpkg$", re.I)
 
 
+def filed(name: str) -> str | None:
+    """The date a hexagon file reports for, by its name: "..._h3_J25_09dec2025.gpkg" is the filing of 30 June 2025 (J June, D December)."""
+    m = re.search(r"_h3_([JD])(\d{2})(?:_|\.)", name, re.I)
+    return f"20{m[2]}-{'06-30' if m[1].upper() == 'J' else '12-31'}" if m else None
+
+
 def env_codes(environment: str | int | None) -> tuple[int, ...] | None:
     """The `environmnt` codes an environment name reads: outdoor -> (0, 1), stationary -> (0,), in-vehicle -> (1,), all -> None."""
     if environment in (None, "", "all"):
@@ -63,7 +69,7 @@ def env_label(environment) -> str:
 
 class FccBdcMobile(Adapter):
     name = "fcc-bdc-mobile"
-    entry_id = "ref.telecom.us.fcc-bdc.mobile-h3"
+    entry_id = "ref.statistic.us.coverage.fcc-bdc-mobile-h3"
     coverage_countries = ("US", "PR", "VI", "GU", "AS", "MP")
     grid = "h3"
     licence_class = "open"
@@ -82,7 +88,13 @@ class FccBdcMobile(Adapter):
             m = NAME.search(p.name)
             if m and m["fips"] in set(parts.get("fips") or []) and m["tech"].upper() == tech.upper() and m["speed"] == sp:
                 out.append(p)
-        return out
+        dates = {p: filed(p.name) for p in out}
+        latest = {}
+        for p in out:                                  # two filings of one carrier in one state: the newer one is its coverage, not both
+            k = (NAME.search(p.name)["fips"], NAME.search(p.name)["prov"])
+            if k not in latest or (dates[p] or "") >= (dates[latest[k]] or ""):
+                latest[k] = p
+        return sorted(latest.values())
 
     def fetch_h3(self, src: dict, base: Path, region_geom=None) -> dict:
         """The layer's H3 table from the files already in the work folder (data/fcc-bdc, or the source's path)."""
@@ -111,11 +123,13 @@ class FccBdcMobile(Adapter):
         df["provider"] = df["brandname"]                         # `h3: {by: provider}` reads the brand name
         df["technology"] = src.get("technology", "5GNR")
         df["speed"] = src.get("speed", "35/3")
+        asof = sorted({d for d in (filed(p.name) for p in files) if d})
         steps = [f"FCC BDC mobile hexagon coverage, {src.get('technology', '5GNR')} {src.get('speed', '35/3')} Mbps, "
                  f"{env_label(env)} (environmnt {', '.join(str(x) for x in (env_codes(env) or ('any',)))}): {len(files)} file(s) for {', '.join(parts['inside'])}"
+                 + (f", as of {' and '.join(asof)}" if asof else "")
                  + (f"; {', '.join(parts['outside'])} is outside the FCC's coverage and has no data" if parts["outside"] else "")]
         mp._BUILD.setdefault("adapter_parts", {})[self.name] = parts
-        return {"table": df, "steps": steps, "partitions": parts}
+        return {"table": df, "steps": steps, "partitions": parts, "vintage": asof[-1] if asof else None}
 
     def cost(self, parts: dict, files: list[dict] | None = None, **kw) -> dict:
         fl = files or []

@@ -391,6 +391,15 @@ def empty_tint(tokens: dict) -> str:
     return cl.mix(tokens["land"], tokens["frame"], limits.get("empty_class_tint_page"))
 
 
+def thin_ramp(base: str, n: int, ground: str) -> list[str]:
+    """Ordered classes on thin marks: neighbouring steps of an area's ramp are close together on a line, so this one starts at the lightest step that
+    holds its contrast with the ground and runs darker than an area's (a line on light land still reads near black)."""
+    import colorlib as cl
+    dark, need = limits.get("thin_ramp_dark_oklab_l"), limits.get("thin_class_contrast_min")
+    hi = next((x / 100 for x in range(88, 50, -2) if cl.contrast(_arm(base, 3, x / 100, dark, CHROMA_MAX_BOLD)[0], ground) >= need), 0.6)
+    return _arm(base, n, hi, dark, CHROMA_MAX_BOLD)
+
+
 def derived_colors(tokens: dict) -> set[str]:
     """Every colour an `auto` look can draw for these (brand) tokens: the generated ramps for every anchor and class count, both grounds' rules
     applied to this mode. What MAP-BRAND-001 allows beside the declared tokens."""
@@ -404,6 +413,7 @@ def derived_colors(tokens: dict) -> set[str]:
                 out |= {c.upper() for c in sequential(a, n, g, r)}
         if g == "light":
             out |= {c.upper() for n in CLASS_COUNTS for c in for_small_cells(a, n)}
+            out |= {c.upper() for n in CLASS_COUNTS for c in thin_ramp(a, n, base.get("land") or base["background"])}
     lo, hi, mid = diverging_parts(base)
     for h in [hi] + anchors(base):
         for n in list(CLASS_COUNTS) + [RAMP_STEPS] + list(SMOOTH_COUNTS):

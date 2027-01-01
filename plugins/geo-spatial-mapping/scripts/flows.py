@@ -417,10 +417,12 @@ def run_ends(gdf, p: dict, ctx, go):
             top_ = set(np.argsort(-vals)[: int(p["top"])].tolist())
             keep_ &= np.array([i in top_ for i in range(len(vals))], dtype=bool)
         gdf, vals = gdf[keep_], vals[keep_]
+    import flow_look
+    sides = flow_look.sides(gdf, *destinations(gdf, p, ctx, go, "flow_ends"))
     g4 = gk.measure(gdf, "EPSG:4326")
     if which == "origin":
         xs, ys = g4.geometry.x.round(6).to_numpy(), g4.geometry.y.round(6).to_numpy()
-        col = next((c for c in ([p.get("name_field")] if p.get("name_field") else []) + list(ORIGIN_COLS) if c in gdf.columns), None)
+        col = next((c for c in ([p.get("name_field")] if p.get("name_field") else []) + list(ORIGIN_COLS) if c in gdf.columns), None) or flow_look.names_column(gdf, p, sides[0])
     else:
         dx, dy = destinations(gdf, p, ctx, go, "flow_ends")
         xs, ys = np.round(dx, 6), np.round(dy, 6)
@@ -440,7 +442,7 @@ def run_ends(gdf, p: dict, ctx, go):
         fixed = str(p.get("label") or "").strip()
         labels = [groups[k_]["name"] or fixed or "Origin" for k_ in keys]
     else:
-        labels = [groups[k_]["name"] for k_ in keys]
+        labels = [groups[k_]["name"] or str(p.get("to_label") or "").strip() or None for k_ in keys]
     out = gk.measure(gpd.GeoDataFrame({"label": labels, "flow": [round(groups[k_]["flow"], 6) for k_ in keys], "rows": [groups[k_]["rows"] for k_ in keys]},
                            geometry=gpd.points_from_xy([k_[0] for k_ in keys], [k_[1] for k_ in keys]), crs="EPSG:4326"), gdf.crs)
     named = sum(1 for v in labels if v)
@@ -450,5 +452,5 @@ def run_ends(gdf, p: dict, ctx, go):
                      "message": f"flow widths: the volume '{val}' has no unit, so the key's numbers say nothing a reader can use; give the flow op "
                                 f"unit: (tonnes, trips, Gbps) or the layer units: {{{val}: <unit>}}"})
     note = (f"{len(out)} {'origin' if which == 'origin' else 'destination'}(s) of the flows marked" + (f", {named} named from '{col}'" if col and named else ""))
-    return go.OpResult(out, [note], find, go._prov("flow_ends", p, len(gdf), len(out), "EPSG:4326", which=which, named=named,
-                                                  plural=(plural_of(labels) if which == "destinations" else None)))
+    return go.OpResult(out, [note], find, go._prov("flow_ends", p, len(gdf), len(out), "EPSG:4326", which=which, named=named, sides=list(sides),
+                                                  plural=(plural_of(labels) if which == "destinations" and len(out) != 1 else None)))

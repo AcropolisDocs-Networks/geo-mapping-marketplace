@@ -200,7 +200,7 @@ themes:
             national forests, wilderness, wilderness areas, wildlife refuge, wildlife refuges, military base, military bases, marine reserve, marine reserves,
             federal lands, public lands]
     entries: [boundary.us.aiannh.cb500k, boundary.us.surface-management.blm, boundary.us.protected.pad-us, boundary.us.protected.usfs-forests, boundary.us.military.tiger,
-              boundary.world.protected.wdpa]
+              boundary.world.protected.wdpa, "boundary.us-*.protected.state-parks"]
   historical-places:
     says: "A town as it stood on a past date: its streets, buildings, shores, wharves and rail"
     words: [historical buildings, historical streets, historical shoreline, old shoreline, old streets, old town, town plan, wharves, wharf, piers,
@@ -347,13 +347,16 @@ themes:
             typhoons, cyclone, cyclones, wildfires, wildfire perimeters, bushfires, forest fires, fires, burned area, burned areas, floods, flooding, flood alert,
             flood alert areas, flood risk, flood zones, storm surge, drought, severe weather, tornado report, tornado reports, tornado tracks, lightning]
     entries: [context.us.hazard.fema-nfhl, public-service.world.hazard.nasa-firms, public-service.world.earthquake.usgs, statistic.us.storm-events.noaa,
-              context.world.hazard.ndh-hotspots]
+              context.world.hazard.ndh-hotspots, "context.us-*.hazard.fire-perimeters"]
     prefer:
     - words: [flood zone, flood zones, floodplain, floodplains, flood hazard zones]
       entries: [context.us.hazard.fema-nfhl]
       apart: true
     - words: [flood, floods, flooding, flood risk, inundation]
       entries: [context.us.hazard.fema-nfhl, context.world.hazard.ndh-hotspots]
+      apart: true
+    - words: [wildfire perimeters, fire perimeters, burned area, burned areas, past fires, fire history]
+      entries: ["context.us-*.hazard.fire-perimeters"]
       apart: true
     - words: [fire, fires, wildfire, wildfires, burn, burned area, hotspot, hotspots]
       entries: [public-service.world.hazard.nasa-firms]

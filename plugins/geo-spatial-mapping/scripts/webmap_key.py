@@ -26,6 +26,8 @@ LISTS = ("classes", "categories", "polygons", "points", "lines", "proportional")
 IN_LEGEND = "Key in Legend"                          # a key too large for a phone's corner, named there
 PHONE_ROWS, PHONE_ROWS_ALL, PHONE_CLASSES = (int(limits.get(k)) for k in ("phone_key_rows", "phone_key_rows_all", "phone_key_classes"))
 LABEL_CHARS, TITLE_CHARS = int(limits.get("phone_key_label_chars")), int(limits.get("phone_key_title_chars"))
+NOTE_CHARS = int(limits.get("phone_key_note_chars"))
+PART_ONLY = re.compile(r"\bonly\b|^No data for\b", re.I)          # a note on what the layer leaves out: without it blank land reads as land with none
 RAMP_STEPS = int(limits.get("phone_ramp_steps_min"))   # a scale of fewer steps keeps its rows on the phone
 STRIP_CLASSES = int(limits.get("layer_strip_classes"))
 ZOOM_NOTE = "Shown when you zoom in."
@@ -160,6 +162,11 @@ def clustered_note(b: dict, mix: str) -> str:
     return (f"{b['note']} " if b.get("note") else "") + CLUSTERED + "; zoom in or click it to see them." + mix
 
 
+def in_small_key(note) -> bool:
+    """Whether a layer's note belongs in a phone's small key too: what its sizes show, or, in a few words, what it leaves out."""
+    return cg.is_size_note(note) or bool(PART_ONLY.search(str(note or ""))) and len(str(note)) <= NOTE_CHARS
+
+
 def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str:
     """The keys of the data layers, small, in the map's corner on a phone while the sheet is at its peek and the Legend tab hidden under it:
     every layer's block with all its rows, two layers of the same classes and colours as one block under both names. Which blocks and how many
@@ -211,7 +218,7 @@ def minikey_html(blocks, totals: dict | None, defs: list | None, t: dict) -> str
                      f'<span class="gm-mk-ends"><span>{esc(cut_label(str(steps[0]["label"])))}</span><span>{esc(cut_label(str(steps[-1]["label"])))}</span></span></li>')
         ids = "" if any(x.get("title") for x in bs) and not one else f' data-mk-layer="{esc(str(b.get("layer") or ""))}"'
         heads = "".join(f'<p class="gm-mk-t" data-mk-layer="{esc(str(x.get("layer") or ""))}">{esc(cut_label(str(x["title"]), TITLE_CHARS))}{count(x)}</p>' for x in bs if x.get("title")) if not ids else ""
-        size = "".join(f'<p class="gm-mk-s">{esc(str(x["note"]))}</p>' for x in bs if cg.is_size_note(x.get("note")))
+        size = "".join(f'<p class="gm-mk-s">{esc(str(x["note"]))}</p>' for x in bs if in_small_key(x.get("note")))
         if any(CLUSTERED in str(x.get("note") or "") for x in bs):
             size += '<p class="gm-mk-s" data-mk-near>A number counts nearby points</p>'
         parts.append(f'<div data-kind="{esc(str(b["kind"]))}">{heads}<ul{ids}>{rows}</ul>{size}</div>')

@@ -101,6 +101,25 @@ def _make_valid_each(geoms):
     return out
 
 
+def holes_as_shapes(geoms):
+    """The holes of invalid multipolygons that came as shapes of their own (a server that lost which ring is a hole). Each was added to the area
+    its feature had before the repair, and is twice too many: once as ground and once as the ground it is cut from. -> (holes, features that have any)"""
+    import numpy as np
+    import shapely
+    holes, n = [], 0
+    for g in geoms:
+        if g is None or g.geom_type != "MultiPolygon" or len(g.geoms) < 2:
+            continue
+        parts = np.array(list(g.geoms), dtype=object)
+        whole = _make_valid_each(parts)
+        i, j = shapely.STRtree(whole).query(shapely.point_on_surface(whole), predicate="intersects")
+        size = shapely.area(whole)
+        inner = np.bincount(i[size[j] > size[i]], minlength=len(parts)) % 2 == 1
+        holes += list(parts[inner])
+        n += bool(inner.any())
+    return holes, n
+
+
 def repair_geometry(gdf):
     """Repair invalid geometries with make_valid. Returns (gdf, findings). A repair that changes area by > 1 percent blocks."""
     import shapely
@@ -114,12 +133,14 @@ def repair_geometry(gdf):
     geoms = out.geometry.values.copy()
     geoms[mask] = fixed
     out[_geom_col(out)] = geoms
-    before = _area(gdf.geometry.values[mask], gdf.crs)
+    holes, n_h = holes_as_shapes(gdf.geometry.values[mask])
+    before = _area(gdf.geometry.values[mask], gdf.crs) - (2 * _area(holes, gdf.crs) if holes else 0.0)
     after = _area(fixed, gdf.crs)
     change = 0.0 if before == after else (1.0 if before == 0 else abs(after - before) / before)
     sev = "BLOCK" if change > REPAIR_AREA_BLOCK else "INFO"
     return out, [finding("MAP-DATA-002", sev, f"{n} invalid geometr{'y was' if n == 1 else 'ies were'} repaired; their total area changed by {change * 100:.3f} percent"
-                         + (" (over the 1 percent limit; check the data)" if sev == "BLOCK" else ""), {"repaired": n, "area_change": change})]
+                         + (f"; {len(holes)} hole(s) of {n_h} of them came as shapes of their own and are holes again" if holes else "")
+                         + (" (over the 1 percent limit; check the data)" if sev == "BLOCK" else ""), {"repaired": n, "area_change": change, "holes": len(holes)})]
 
 
 def reduce_collections(gdf):

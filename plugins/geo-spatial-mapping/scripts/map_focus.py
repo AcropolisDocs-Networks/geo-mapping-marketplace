@@ -113,19 +113,31 @@ def study_area(plan, cfg: dict, unit_per_mm: float = 0.0):
             g = gk.on_sheet(reg.geometry, plan.crs)
             if g is not None and not g.is_empty:
                 drawn = _drawn_area(plan, cfg, unit_per_mm)
-                return drawn if drawn is not None and same_ground(drawn, g) else g
+                return drawn if drawn is not None and same_ground(drawn, g) else _on_shore(plan, g)
         except Exception:  # noqa: BLE001 - the data layers stand in
             pass
     if reg is not None and not cfg["area"] and cfg["mask"] == "auto" and _patches_of_a_state(plan):
-        return gk.on_sheet(reg.geometry, plan.crs)
+        return _on_shore(plan, gk.on_sheet(reg.geometry, plan.crs))
     return _drawn_area(plan, cfg, unit_per_mm)
+
+
+def _on_shore(plan, g):
+    import map_plan as mp
+    from display import on_shore
+    return on_shore.laid(plan, g, mp.plan_visible_pad(plan), mp.gd_units(plan.crs)) if getattr(plan, "basemap", None) else g
+
+
+POINT_ROLES = ("points", "proportional")
 
 
 def _patches_of_a_state(plan) -> bool:
     """Whether the map shows classed areas that lie here and there in one state or province: nothing drawn has the state's shape, so its own outline
     has to say which of the units in the frame the map is about."""
     from display import country_names
-    return country_names.of_states(getattr(plan, "region", None)) and any(
+    states = country_names.named_states(getattr(plan, "region", None))
+    if states and len(plan.region.admin1) > 1 and any((l.kind == "point" and l.role in POINT_ROLES or l.kind == "polygon" and l.role == "polygons") and not getattr(l, "legend_only", False) for l in plan.layers):
+        return True                                        # sites of some states only: without an outline the empty states between them read as states with none
+    return states and any(
         l.role == "polygons" and l.kind == "polygon" and l.cls is not None and not getattr(l, "legend_only", False) for l in plan.layers)
 
 

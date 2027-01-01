@@ -1,0 +1,83 @@
+id: ref.boundary.us-wa.protected.state-parks
+type: boundary
+rev: 1
+status: active
+title: Washington state park boundaries
+summary: The 207 state park units of Washington as outlines, from the agency that runs them, read whole as GeoJSON in EPSG:4326 (generalised to 0.0005 degree
+  for the fetch).
+tags:
+  geography:
+  - us-wa
+  level:
+  - site
+  domain:
+  - general
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - legal-boundary
+  - parcel-level
+  scale:
+  - state
+  - regional
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T2
+  license_class:
+  - restricted
+  quality:
+  - authoritative
+use_when:
+- 'A map of Washington''s state parks by name or size: PAD-US holds the same land with every other protected area mixed in.'
+avoid_when:
+- 'Survey or parcel work: the outlines are for reference.'
+- 'The size of a park from its outline: read the agency''s own acres where it gives them.'
+delivery:
+  mode: fetch
+  format: GeoJSON
+  rolling: true
+  columns:
+  - ParkName
+  - Category
+  - Acres
+  - ParkRegion
+  note: ArcGIS query of one layer, 207 units on 2027-01-01, inside one page (maxRecordCount 2,000).
+source:
+  publisher: Washington State Parks and Recreation Commission
+  product: PARKS - Park Boundaries
+  url: https://services5.arcgis.com/4LKAHwqnBooVDUlX/arcgis/rest/services/ParkBoundaries/FeatureServer/2/query?where=1%3D1&outFields=ParkName,Category,Acres,ParkRegion&maxAllowableOffset=0.0005&outSR=4326&f=geojson
+url_verified_on: '2027-01-01'
+vintage:
+  current: live layer, read 2027-01-01
+  cadence: irregular
+license:
+  class: restricted
+  attribution_text: 'Parks: Washington State Parks and Recreation Commission.'
+  redistribute_ok: false
+  commercial_ok: true
+  bulk_ok: true
+  note: Given as is with a liability disclaimer and no limit on use (item page read 2027-01-01).
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2027-01-01'
+  verify_by: '2028-01-01'
+  check:
+    kind: http_get
+    url: https://services5.arcgis.com/4LKAHwqnBooVDUlX/arcgis/rest/services/ParkBoundaries/FeatureServer/2?f=json
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2027-01-01'
+    note: 'Added: the layer and its item page read on 2027-01-01 (207 units).'
+crs: EPSG:4326
+join:
+  key: ParkName
+  type: string
+  note: the unit's name as the agency writes it

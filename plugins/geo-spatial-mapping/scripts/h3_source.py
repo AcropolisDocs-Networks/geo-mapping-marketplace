@@ -394,7 +394,7 @@ def load_layer(layer: dict, base: Path, *, region_geom=None, mm_per_km=None, rea
         table[field] = table[field].astype(int)
     gdf = cells_gdf(table, res)
     steps = src_steps + [n for n in notes] + [f"H3 resolution {res}: about {cell_area_km2(res):.2f} km² a cell"]
-    return gdf, notes, steps, findings, {"resolution": res, "source_resolution": srcres, "id_field": id_field, "field": field,
+    return gdf, notes, steps, findings, {"resolution": res, "vintage": got.get("vintage") if src.get("adapter") else None, "source_resolution": srcres, "id_field": id_field, "field": field,
                                          "cell_km2": round(cell_area_km2(res), 3), "cells": int(len(gdf))}
 
 

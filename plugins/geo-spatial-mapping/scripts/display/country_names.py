@@ -23,7 +23,32 @@ DEEPER = limits.get("country_name_zooms_max")   # zoom levels past the opening a
 def of_states(region) -> bool:
     """Whether a region is one or more states or provinces, and no whole country."""
     units = list(getattr(region, "admin1", None) or [])
-    return bool(units) and list(getattr(region, "members", None) or []) == units
+    return bool(units) and sorted(map(str, getattr(region, "members", None) or [])) == sorted(map(str, units))      # the person's own order is no other region
+
+
+def named_states(region) -> bool:
+    """Whether the states were named as such: Scotland is one place, and its thirty-two council areas are not what its map is of."""
+    return of_states(region) and (getattr(region, "place", None) or {}).get("kind") != "region"
+
+
+def beside(shape, text_w: float, text_h: float, land) -> list:
+    """Centres in sheet mm for the name of a state its own sites fill: on open water along its coast, within a letter or two of it, the nearest to the
+    state's middle first. `land`: every outline on the sheet, so the name never stands on a neighbour."""
+    import numpy as np
+    import shapely
+    gap = text_h * 0.9
+    ring = shapely.buffer(shape, gap + text_h / 2, quad_segs=4)
+    ring = max(getattr(ring, "geoms", [ring]), key=lambda q: q.area).exterior
+    mid = shape.centroid
+    tree = shapely.STRtree(land)
+    out = []
+    for d in np.arange(0.0, ring.length, max(text_h, 0.5)):
+        at = ring.interpolate(d)
+        x = at.x + math.copysign(text_w / 2, at.x - mid.x)     # the near end of the name on the line, not its middle
+        box = shapely.box(x - text_w / 2, at.y - text_h / 2, x + text_w / 2, at.y + text_h / 2)
+        if not len(tree.query(box, predicate="intersects")):
+            out.append((math.hypot(x - mid.x, at.y - mid.y), x, at.y))
+    return [(x, y) for _d, x, y in sorted(out)]
 
 
 def _middle(shape) -> tuple:

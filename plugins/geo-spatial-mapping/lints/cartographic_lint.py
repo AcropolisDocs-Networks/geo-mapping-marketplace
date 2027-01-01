@@ -612,6 +612,7 @@ def check_015(plan) -> list[dict]:
     t = plan.tokens
     ui = {t[k].upper(): k for k in UI_TOKENS if isinstance(t.get(k), str)}
     import schematic as _sch
+    from a11y_lint import _ringed
     for l in plan.layers:
         if label_only(l) or _sch.is_station_layer(l):      # 5.23.0: a schematic's stations are drawn in ink and paper, as metro maps are
             continue
@@ -622,6 +623,8 @@ def check_015(plan) -> list[dict]:
         hit = name if name in UI_TOKENS else ui.get(color.upper()) if not name else None
         if hit and getattr(l, "emphasis", "primary") == "background":
             continue                                       # a coastline kept in the background is ground, and the frame's grey is what ground is drawn in
+        if l.kind == "point" and hit == "background" and _ringed(l, t["land"]):
+            continue                                       # a stop of a transit map: a white dot read by its ring
         if hit == "water" and _is_water(l):
             continue                                       # 5.29.0 (first pass 64-66): lochs are drawn as the sea is
         if hit:

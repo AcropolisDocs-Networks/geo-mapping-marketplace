@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 import svg_draw as sd
+import limits
 import textmeasure as tm
 import geom as gk
 from label_engine import Rect
@@ -29,6 +30,7 @@ DIR_NAMES = {"ne": (1, -1), "nw": (-1, -1), "se": (1, 1), "sw": (-1, 1), "e": (1
 TABLE_MAX_ROWS = 12
 BAR_W_MM = 22.0
 LEADER_RINGS_MM = (5.0, 8.0, 12.0)
+LEADER_FAR_MM = limits.get("label_leader_far_mm")   # ...and the last ring, for a dot in a crowd
 BETWEEN = tuple((dx, dy / 2) for dy in (-1, 1) for dx in (1, -1))
 LINE_LABEL_MAX_TURN_DEG = 28.0    # a label along a line is dropped where consecutive letters would turn more than this
 LINE_LABEL_SPACING = 1.25         # a line must be this many times the label's length to carry it
@@ -634,7 +636,7 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
         w = tm.width_mm(c.text, size_pt, weight)
         offers = []
         # the eight ways first; then the ways between them, where a line passes the corner of a neighbour's name ("Bilbao" beside "Santander")
-        for dist, ways in [(d, DIRECTIONS) for d in LEADER_RINGS_MM] + [(d, BETWEEN) for d in LEADER_RINGS_MM if modern]:
+        for dist, ways in [(d, DIRECTIONS) for d in LEADER_RINGS_MM] + [(d, BETWEEN) for d in LEADER_RINGS_MM if modern] + [(LEADER_FAR_MM, DIRECTIONS + BETWEEN)] * modern:
             for dx, dy in ways:
                 cx, cy = c.x + dx * (dist + c.radius), c.y + dy * (dist + c.radius)
                 x0 = cx if dx > 0 else cx - w if dx < 0 else cx - w / 2
@@ -643,7 +645,7 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
                     continue
                 ex, ey = _edge_point(r, c.x, c.y)
                 lr = Rect(min(c.x, ex), min(c.y, ey), max(c.x, ex), max(c.y, ey))
-                if any(lr.grown(0.2).hits(q) for q in rects):
+                if not modern and any(lr.grown(0.2).hits(q) for q in rects):     # the box round a slanting line is mostly empty: modern looks test the line itself, below
                     continue
                 if not modern:
                     offers.append((0, r, x0, cy, ex, ey, dist))
@@ -651,7 +653,7 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
                 # 5.29.0: a leader ran through other names and over the next station's dot on the way to its own; the shortest that crosses
                 # no other leader and no name is taken, and one that only a name or a dot stands in the way of is not drawn at all
                 seg = ((c.x, c.y), (ex, ey))
-                if any(_cross(seg, q) for q in segs) or any(_through(seg, q) for q in taken if not _holds(q, c.x, c.y)):
+                if any(_cross(seg, q) for q in segs) or any(_through(seg, q) for q in [*taken, *rects] if not _holds(q, c.x, c.y)):
                     continue
                 offers.append((dist, r, x0, cy, ex, ey, dist))
             if offers:
@@ -667,6 +669,20 @@ def leader_labels(plan, cands, frame, taken: list[Rect], size_pt: float, weight:
         segs.append(((c.x, c.y), (ex, ey)))
         drawn.append(c)
     return "".join(out), rects, drawn
+
+
+def leader_boxes(cands: list, rects: list[Rect], step: float = 1.5) -> list[Rect]:
+    """Small boxes along the leaders of `cands` to their names in `rects`, for what is placed after them to keep off."""
+    out = []
+    for c, r in zip(cands, rects, strict=True):
+        ex, ey = _edge_point(r, c.x, c.y)
+        d = math.hypot(ex - c.x, ey - c.y)
+        n = max(1, math.ceil((d - c.radius) / step))
+        for k in range(1, n + 1):
+            f_ = (c.radius + (d - c.radius) * k / n) / max(d, 1e-6)
+            x, y = c.x + (ex - c.x) * f_, c.y + (ey - c.y) * f_
+            out.append(Rect(x - 0.15, y - 0.15, x + 0.15, y + 0.15))
+    return out
 
 
 def _holds(r: Rect, x: float, y: float) -> bool:
@@ -731,9 +747,10 @@ def _cross(a, b) -> bool:
     return (o(p1, p2, p3) * o(p1, p2, p4) < 0) and (o(p3, p4, p1) * o(p3, p4, p2) < 0)
 
 
-def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: int = 400, names: list[Rect] = ()):
+def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: int = 400, names: list[Rect] = (), firm: list[Rect] | None = None):
     """The first column off the cluster that fits: right of it, then left, at STACK_OFFSETS_MM; its rows in the points' top-to-bottom order,
-    and swapped until no two leaders cross. A column whose leaders would run through a name already set (`names`) is no fit. -> [(candidate, label rect, text x, baseline, anchor, leader end)] or None."""
+    and swapped until no two leaders cross. A column whose leaders would run through a name already set (`names`) is no fit; with `firm` only those names forbid it, and of the
+    columns that fit the one whose leaders cross the fewest of `names` is taken. -> [(candidate, label rect, text x, baseline, anchor, leader end)] or None."""
     h = size_pt * PT
     row = h * STACK_ROW
     pts = sorted(group, key=lambda c: c.y)
@@ -742,6 +759,7 @@ def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: i
     cy = sum(c.y for c in pts) / len(pts)
     top = min(max(cy - total / 2, area.y0 + 0.5), area.y1 - total - 0.5)
     xmin, xmax = min(c.x - c.radius for c in pts), max(c.x + c.radius for c in pts)
+    barred, best, least = names if firm is None else firm, None, math.inf
     for off in STACK_OFFSETS_MM:
         for side in (1, -1):
             xc = xmax + off if side > 0 else xmin - off
@@ -764,17 +782,22 @@ def stack_column(group, size_pt: float, area: Rect, taken: list[Rect], weight: i
                 if not _free(r, area, taken + [q[1] for q in rows], 0.3):
                     ok = False
                     break
-                if any(_through(((c.x, c.y), (xc, y)), q) for q in names):
+                if any(_through(((c.x, c.y), (xc, y)), q) for q in barred):
                     ok = False
                     break
                 rows.append((c, r, x0, y + h * 0.35, "start", (xc, y)))
-            if ok:
+            if not ok:
+                continue
+            n = 0 if firm is None else sum(_through(((c.x, c.y), e), q) for c, *_, e in rows for q in names)
+            if not n:
                 return rows
-    return None
+            if n < least:
+                best, least = rows, n
+    return best
 
 
 def stack_labels(plan, cands, frame, taken: list[Rect], size_pt: float, min_size: int = STACK_MIN, weight: int = 400, names: list[Rect] = (),
-                 single: bool = True) -> tuple[str, list[Rect], list]:
+                 single: bool = True, firm: list[Rect] = ()) -> tuple[str, list[Rect], list]:
     """5.6.0 (Q-06): the labels a point layer could not place beside their symbols, where they crowd (Southampton, Dartmouth and Plymouth
     at ocean scale), set as a column off the cluster with a thin leader from each point to its name; leaders never cross. A cluster whose
     column does not fit anywhere is tried again in two halves (a row of stations along a line has no side for one long column), then left to the
@@ -788,7 +811,7 @@ def stack_labels(plan, cands, frame, taken: list[Rect], size_pt: float, min_size
             continue
         rows = stack_column(g, size_pt, frame.rect, taken + rects, weight, [*names, *rects])
         if not rows and not single and len(g) // 2 < min_size:
-            rows = stack_column(g, size_pt, frame.rect, taken + rects, weight)
+            rows = stack_column(g, size_pt, frame.rect, taken + rects, weight, [*names, *rects], firm=[*firm, *rects])
         if not rows:
             wide = max(c.x for c in g) - min(c.x for c in g) >= max(c.y for c in g) - min(c.y for c in g)
             g = sorted(g, key=lambda c: c.x if wide else c.y)

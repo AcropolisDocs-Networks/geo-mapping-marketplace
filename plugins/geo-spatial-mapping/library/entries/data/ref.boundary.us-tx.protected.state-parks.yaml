@@ -1,0 +1,82 @@
+id: ref.boundary.us-tx.protected.state-parks
+type: boundary
+rev: 1
+status: active
+title: Texas state park boundaries
+summary: The 117 state park units of Texas as outlines, from the agency that runs them, read whole as GeoJSON in EPSG:4326 (generalised to 0.0005 degree
+  for the fetch).
+tags:
+  geography:
+  - us-tx
+  level:
+  - site
+  domain:
+  - general
+  use_for:
+  - context-basemap
+  - site-map
+  avoid_for:
+  - legal-boundary
+  - parcel-level
+  scale:
+  - state
+  - regional
+  - local
+  audience:
+  - any
+  confidentiality:
+  - public
+  freshness:
+  - annual
+  tier:
+  - T2
+  license_class:
+  - restricted
+  quality:
+  - authoritative
+use_when:
+- 'A map of Texas''s state parks by name or size: PAD-US holds the same land with every other protected area mixed in.'
+avoid_when:
+- 'Survey or parcel work: the outlines are for reference.'
+- 'The source gives no acres: measure the outline in an equal-area projection and say so.'
+delivery:
+  mode: fetch
+  format: GeoJSON
+  rolling: true
+  columns:
+  - ParkName
+  - PropType
+  - County1
+  note: ArcGIS query of one layer, 117 units on 2027-01-01, inside one page (maxRecordCount 2,000).
+source:
+  publisher: Texas Parks and Wildlife Department
+  product: Texas State Parks Boundaries
+  url: https://services1.arcgis.com/1mtXwieMId59thmg/arcgis/rest/services/Texas_State_Parks_Boundaries/FeatureServer/0/query?where=1%3D1&outFields=ParkName,PropType,County1&maxAllowableOffset=0.0005&outSR=4326&f=geojson
+url_verified_on: '2027-01-01'
+vintage:
+  current: live layer, read 2027-01-01
+  cadence: irregular
+license:
+  class: restricted
+  attribution_text: 'Parks: Texas Parks and Wildlife Department.'
+  redistribute_ok: false
+  commercial_ok: false
+  bulk_ok: true
+  note: For general information, given as is; the agency says the data is not intended to be used for profit (item page read 2027-01-01).
+maintenance:
+  owner: acropolisdocs
+  reviewed_on: '2027-01-01'
+  verify_by: '2028-01-01'
+  check:
+    kind: http_get
+    url: https://services1.arcgis.com/1mtXwieMId59thmg/arcgis/rest/services/Texas_State_Parks_Boundaries/FeatureServer/0?f=json
+    expect: 200
+  changelog:
+  - rev: 1
+    date: '2027-01-01'
+    note: 'Added: the layer and its item page read on 2027-01-01 (117 units).'
+crs: EPSG:4326
+join:
+  key: ParkName
+  type: string
+  note: the unit's name as the agency writes it

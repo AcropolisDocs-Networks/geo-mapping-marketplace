@@ -73,6 +73,7 @@ oh = _Door()
 SOURCES = ("library", "datagov", "hub", "socrata", "stac")      # the five built in; 5.1.0 adds every root in data/catalog-roots.yaml, each state's portal and the person's own (catalogs.py)
 AUTO = "auto"                                                   # 5.1.0: the library, then the catalogs whose coverage holds the place (catalogs.roots_for)
 PLACE_IN_WORDS = ("ckan", "europa", "opendatasoft", "socrata-domain")      # platforms with no box filter: the place's name goes into the words
+WEAK_SHOWN = int(limits.get("search_weak_shown_max"))                                                  # of the place's own portal, when none of its finds holds most of the words
 PER_SOURCE_AUTO = 5                                             # with auto, each catalog adds at most this many results
 ENDPOINTS = {
     "datagov": "https://catalog.data.gov/search",
@@ -458,6 +459,8 @@ def search(query: str, sources=None, bbox=None, limit: int = 10, http=None, stac
     except ValueError as e:
         return {"ok": False, "error_kind": "usage", "findings": [finding("MAP-SVC-004", "BLOCK", str(e))]}
     limit = max(1, min(int(limit or 10), MAX_LIMIT))
+    if auto and bb is None and not region and not place:
+        region = state_named(geography)                    # a state given by its code narrows the search as the same state named in words does
     if auto and bb is None and region:                    # 5.1.0: the place's own box narrows the catalogs that take one (ArcGIS Online, Hub, STAC)
         try:
             import recipe
@@ -501,8 +504,16 @@ def search(query: str, sources=None, bbox=None, limit: int = 10, http=None, stac
                 q_used = f"{query} {place}" if town else query
             if auto:                                      # with auto, a result has to hold most of the question's words (one of one, two of two or three)
                 floor = 0.6 if len(words(q_used)) > 1 else 0.5
-                rows = [r for r in rows if r.get("score", 0) >= floor]
+                kept = [r for r in rows if r.get("score", 0) >= floor]
+                weak = len(rows) - len(kept)
+                if not kept and local_catalog(known.get(s), geo):      # the place's own portal: what it holds for a part of the words is shown, not hidden
+                    kept, weak = rows[:WEAK_SHOWN], max(0, weak - WEAK_SHOWN)
+                rows = kept
+            else:
+                weak = 0
             per[s] = {"count": len(rows)}
+            if weak:
+                per[s]["weaker_matches_left_out"] = weak
             if s in known:
                 per[s]["catalog"] = known[s].get("title")
                 per[s]["scope"] = known[s].get("scope")
@@ -534,6 +545,21 @@ PLACE_STOP = STOP | {"county", "city", "town", "state", "region", "district", "p
                      "metro", "area", "greater", "north", "south", "east", "west", "us", "usa", "united", "states"}
 WHERE_RANK = {"in": 0, "named": 1, "wide": 2, "unknown": 3}
 WIDE_RATIO = 100.0          # a result whose box is over 100 times the search box is a national or world layer, not a local one
+
+
+def state_named(geography: str | None) -> str | None:
+    """The name of the state or province of a library geography term (us-fl: Florida); None for a country, a continent or the world."""
+    code = lands_of(geography)[1]
+    if not code:
+        return None
+    import resolve_places
+    g = resolve_places.gazetteer()
+    return g.places[g.by_code[code]].name
+
+
+def local_catalog(root: dict | None, geography: str | None) -> bool:
+    """Whether a catalog is the portal of the very state or province asked for, or one of the person's own."""
+    return bool(root) and (root.get("scope") == "user" or root.get("scope") == "state" and str(geography or "").lower() in [str(c).lower() for c in root.get("coverage") or []])
 
 
 def place_words(region: str | None, place: str | None = None) -> list[str]:

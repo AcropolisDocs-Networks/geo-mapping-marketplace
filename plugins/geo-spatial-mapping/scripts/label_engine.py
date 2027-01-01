@@ -92,6 +92,8 @@ class Result:
     dropped_outside: int = 0
     dropped_lines: list = field(default_factory=list)      # 1.2.0: names left out only because every free position crossed a line
     dropped_misread: list = field(default_factory=list)    # 5.24.3: tries skipped because the label would sit nearer another dot
+    led: list = field(default_factory=list)                # the candidates set with a leader before the rest (display.first_names)
+    led_boxes: list = field(default_factory=list)          # ...and the boxes of their names
     dropped_texts: list = field(default_factory=list)      # 4.1.0: what was left out, so a small layer's drop is said by name
 
     @property
@@ -266,12 +268,15 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
             res.dropped_texts.append(c.text)
             continue
         tries: list[tuple[float, float, str]] = []
+        more_from = 0                                       # where the places looked at only for less data under the name begin
         if c.kind == "area":
             hh = size_pt * tm.PT_MM
             tries = [] if c.on_shape else [(c.x, c.y + hh * 0.35, "middle")] + [(c.x, c.y + hh * (0.35 + d), "middle") for d in (-0.9, 0.9, -1.8, 1.8)]
         else:
             from display import label_place as lp
             tries = lp.by_point(c.x, c.y, c.radius + POINT_OFFSET_MM, size_pt * tm.PT_MM, far=c.far)
+            if getattr(cost, "told", False) and not c.far:             # looked at last: a free place at the usual eight that hides nothing comes first
+                more_from, tries = len(tries), tries + lp.clear_of(c.x, c.y, c.radius + POINT_OFFSET_MM, size_pt * tm.PT_MM)
         outside_only = True
         done = False
         line_blocked = False
@@ -287,6 +292,8 @@ def place(cands: list[Candidate], frame: Rect, obstacles: list[Rect], size_pt: f
             if ring and k == ring and best is not None:     # a free place at the dot is better than an emptier one farther off
                 break
             if n_on and k == n_on and best is not None:
+                break
+            if more_from and k >= more_from and best is None:
                 break
             if r is None:
                 r, _x0, _base = _text_rect(txt, size_pt, wt, tx, ty, anchor, c.tracking)

@@ -70,6 +70,20 @@ def by_point(x: float, y: float, reach: float, h: float, *, far: bool = False) -
     return out
 
 
+def point_in(shape):
+    """A point that lies in an area, or None where nothing of it is left: a tour stopped on a state that met a frame in no more than its edge."""
+    import shapely
+    p = shapely.point_on_surface(shape) if shape is not None else None
+    return None if p is None or p.is_empty else p
+
+
+def clear_of(x: float, y: float, reach: float, h: float) -> list[tuple[float, float, str]]:
+    """Four places more round a dot, each a little higher or lower than a diagonal: a name between them and the dot's own row stood on the
+    line its station is on."""
+    d, up, down = reach * 0.8, y - reach - h * 0.2, y + reach + h * 0.9
+    return [(x + d, up, "start"), (x - d, up, "end"), (x + d, down, "start"), (x - d, down, "end")]
+
+
 def along(line, text: str, size_pt: float, *, weight: int = 500, tries=(0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9), gap: float = 0.0, sides=(1, -1)):
     """The letters of `text` beside `line` (sheet mm), one offer after another: [(character, x, y, degrees, width)], upright and read from
     left to right, on a gentle curve fitted to the stretch of the line they stand by and clear of it by `gap`. Nothing is offered where the

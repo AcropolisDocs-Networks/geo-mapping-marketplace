@@ -22,6 +22,8 @@ from display import class_colours, classes, symbols, waters
 from display import key as mapkey
 from prop_scale import PT_MM
 
+FEW_MIN_MM = limits.get("point_seen_min_mm")
+FEW = limits.get("point_size_few_max_n")
 SOLID_FROM = limits.get("nested_area_strength")
 NAMED_WIDER = limits.get("named_class_wider")
 OTHERS_STRENGTH = limits.get("other_classes_strength")
@@ -119,6 +121,12 @@ def asked(plan, l) -> None:
         sym.pop("stroke")
         sym["stroke_width"] = 0
         sym["_no_stroke"] = True
+    if l.kind == "polygon" and "color" in sym and "stroke" not in sym:    # an area's one colour of its own, beside its fill, is its edge's
+        sym["stroke"] = sym.pop("color")
+        sym.pop("_color", None)
+        l.notes.append(f"layer '{l.id}': symbol.color on areas is the colour of their edges (symbol.fill colours the areas)")
+    if sym.get("dash") is False:
+        sym.pop("dash")
     if "stroke" in sym:
         sym["_stroke"] = mp.resolve_color(sym["stroke"], t, f"layer '{l.id}' stroke")
 
@@ -506,7 +514,7 @@ def point_size(plan, l, look: dict) -> float | None:
     touched, steps = share, 0
     while share > map_look.POINT_OVERLAP_SHARE:
         smaller = round(map_look.smaller_point(plan.look, d / scale) * scale, 3)
-        if smaller >= d - 1e-9:
+        if smaller >= d - 1e-9 or len(xy) <= FEW and smaller < FEW_MIN_MM:      # sixty stations shrunk until no two touched could not be found on their lines
             break
         d, steps = smaller, steps + 1
         share = map_look.overlap_share(xy, d)

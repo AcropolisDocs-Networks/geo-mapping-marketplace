@@ -28,6 +28,22 @@ def _name(row, cols, numbers: bool = True) -> str | None:
     return None
 
 
+def interstates(g) -> list:
+    """"I-90" for each road of the bundled file that is one (data/interstates.yaml), None for the rest: the file keeps the number alone, and "Highway 90"
+    is no road a reader in Seattle knows."""
+    import gmap_common as gc
+    if not {"type", "sov_a3", "name"} <= set(g.columns) or g.crs is None:
+        return [None] * len(g)
+    boxes = {str(k): v for k, v in (gc.load_yaml(gc.plugin_root() / "data" / "interstates.yaml") or {}).items()}
+    hit = [str(n).split(".")[0] if t == "Major Highway" and s == "USA" and str(n).split(".")[0] in boxes else None
+           for t, s, n in zip(g["type"], g["sov_a3"], g["name"], strict=True)]
+    if not any(hit):
+        return hit
+    at = gk.measure(g, "EPSG:4326").geometry.bounds
+    mid = zip((at.minx + at.maxx) / 2, (at.miny + at.maxy) / 2, strict=True)
+    return [f"I-{n}" if n and any(w <= x <= e and s <= y <= t for w, s, e, t in boxes[n]) else None for n, (x, y) in zip(hit, mid, strict=True)]
+
+
 def road_names(plan, den: float | None = None, tiles=None):
     """A GeoDataFrame (the map's CRS) of the roads to name along their lines, or None when there are none: first the lines of a layer marked
     `_name_lines` (a flow_assign network: map_types), then the tile ground's own road names (`tiles`) or, with none, the context pack's drawn
@@ -68,6 +84,8 @@ def _named(plan, layers, name_cols):
         if not cols:
             continue
         names = [_name(r, cols, numbers=name_cols is NAME_COLS) for r in g[cols].to_dict("records")]
+        if name_cols is NAME_COLS:
+            names = [i or n for i, n in zip(interstates(g), names, strict=True)]
         if getattr(plan, "crs", None) is not None and g.crs is not None:
             g = gk.measure(g, plan.crs)
         parts.append(gpd.GeoDataFrame({"name": names}, geometry=g.geometry.values, crs=g.crs))

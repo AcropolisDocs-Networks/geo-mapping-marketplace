@@ -31,6 +31,8 @@ CATEGORY_DE = limits.get("categorical_delta_e_min")
 POINT_DE = limits.get("small_symbol_delta_e_min")
 GROUND_DE = limits.get("class_ground_delta_e_min")
 WATER_DE = limits.get("class_water_delta_e_min")
+HINT_HUE = limits.get("hinted_hue_deg_max")
+AMBER_GAIN = limits.get("amber_hue_gain_min")
 STRENGTH_MAX = limits.get("area_strength_max")
 
 
@@ -88,6 +90,8 @@ def choose(plan, l, res, kind: str, c: dict) -> tuple[list[str], str]:
             if not c.get("ordered"):
                 colors = _hinted(plan, l, res, colors)
             scale = classes.ordered_classes(c, res, plan)
+            if scale is not None and getattr(l, "_hinted", None) and not c.get("ordered"):
+                scale = None                               # "1 Line" and "2 Line" are names, not steps: each has a colour of its own in the data
             if scale is not None:
                 if _reversed(l, c) and not c.get("strong"):
                     scale = {**scale, "strong": "first" if scale["strong"] == "last" else "last"}
@@ -104,9 +108,10 @@ def choose(plan, l, res, kind: str, c: dict) -> tuple[list[str], str]:
         colors = _spread(l, res.k, own, pk, pal.get("name"), _reversed(l, c), plan.tokens)
     if given:
         colors, pk = _as_given(l, res, given, colors, plan.tokens), "status" if names else pk
-    elif names and pk == "categorical" and res.k >= 3 and not c.get("keep_absent"):
+    elif names and pk == "categorical" and (res.k >= 3 or getattr(l, "_hinted", None)) and not c.get("keep_absent"):
         # an atlas's shared categories (keep_absent) keep the palette's order: the repair reads each page's own counts (MAP-CART-014)
-        fix = cvd_pair_repair(list(colors), list(getattr(res, "counts", None) or []), list(plan.tokens.get("categorical") or []), list(res.categories))
+        fix = cvd_pair_repair(list(colors), list(getattr(res, "counts", None) or []), list(plan.tokens.get("categorical") or []), list(res.categories),
+                              hints=getattr(l, "_hinted", None) or None)
         if fix:
             colors, why = fix
             l.notes.append(f"layer '{l.id}': {why}")
@@ -134,7 +139,7 @@ def _from_palette(plan, l, res, c: dict, pk: str) -> list[str]:
             t = map_look.temperature_tokens(t) or t
         warm = (t.get("status") or {}).get("danger") if pk == "sequential" and map_look.ground_kind(t) == "light" and t.get("_look", "classic") != "classic" else None
         if warm and FIRE.search(" ".join(str(w or "").replace("_", " ") for w in said)) and _hue_apart(t["emphasis"], t.get("water")) < WATER_HUE:
-            anchor = warm                                  # fire in the blue-violet of the lakes beside it read as water
+            anchor = l._warm = warm                        # fire in the blue-violet of the lakes beside it read as water
             l.notes.append(f"layer '{l.id}': fire is drawn on the brand's warm colour, since the emphasis colour is in the water's hue (palette: brand_sequential keeps it)")
         low = [float(e) for e in getattr(res, "edges", None) or []]
         if pk == "sequential" and low and low[-1] <= 0 and low[0] < 0 and c.get("reverse") is None:
@@ -217,9 +222,13 @@ def _hinted(plan, l, res, colors: list[str]) -> list[str]:
     hints = cf.colour_hints(l.gdf, l.value_field, list(res.categories))
     if len(hints) < 2:
         return colors
-    out, notes = cf.match_colour_hints(list(res.categories), list(colors), list(plan.tokens.get("categorical") or []), hints)
+    pool = list(plan.tokens.get("categorical") or [])
+    amber = (plan.tokens.get("status") or {}).get("warning")
+    if amber and str(amber).upper() not in {str(x).upper() for x in colors} and any(cf.hue_gap(h, amber) + AMBER_GAIN < min(cf.hue_gap(h, x) for x in pool) for h in hints.values()):
+        pool.append(amber)                                 # no palette colour is near orange: an Orange Line was drawn violet
+    out, notes = cf.match_colour_hints(list(res.categories), list(colors), pool, hints)
     l.notes += notes
-    l._hinted = True
+    l._hinted = hints
     return out
 
 
@@ -293,10 +302,10 @@ def apart_for_points(pal: list[str], k: int) -> list[str] | None:
     return list(best) if closest(best) > now else None
 
 
-def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list) -> tuple[list, str] | None:
+def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list, hints: dict | None = None) -> tuple[list, str] | None:
     """The two largest classes, which meet most on the map, kept further apart than the rest: when they are too close under colour-vision
     simulation the second takes, of the palette's unused colours and the other classes' (swapped), the one farthest from the largest's.
-    'Other' keeps its grey. -> (colours, why) or None when the pair already stands apart or nothing is better."""
+    'Other' keeps its grey; a class whose own colour is known (`hints`) takes none of another hue. -> (colours, why) or None when the pair already stands apart or nothing is better."""
     n = min(len(colors), len(counts))
     if n < 2:
         return None
@@ -312,6 +321,11 @@ def cvd_pair_repair(colors: list, counts: list, palette: list, cats: list) -> tu
         return None
     used = {str(x).upper() for x in colors}
     cands = [(x, None) for x in palette if str(x).upper() not in used] + [(colors[k], k) for k in named if k not in (i0, i1)]
+
+    if hints:                                              # an Orange Line is no violet one, whatever that does for the pair: its name and its key tell it
+        def fits(k, col):
+            return cats[k] not in hints or cf.hue_gap(hints[cats[k]], col) <= HINT_HUE
+        cands = [(x, k) for x, k in cands if fits(i1, x) and (k is None or fits(k, b))]
 
     def ok(col, swap_k):
         trial = list(colors)
@@ -429,10 +443,21 @@ def small_cells(plan, l) -> None:
     if (l.palette_kind != "sequential" or not l.colors or c.get("colors") or user_palette(palette_of(l.spec).get("name")) or len(l.colors) < 3
             or map_look.ground_kind(plan.tokens) != "light" or plan.tokens.get("_chroma_cap") is not None or not edges.cells_small(plan, l)):
         return
-    anchor, dark = _anchor(l, plan.tokens) or plan.tokens["emphasis"], cl.lab(l.colors[0])[0] < cl.lab(l.colors[-1])[0]
+    anchor, dark = getattr(l, "_warm", None) or _anchor(l, plan.tokens) or plan.tokens["emphasis"], cl.lab(l.colors[0])[0] < cl.lab(l.colors[-1])[0]
     ramp = map_look.for_small_cells(anchor, len(l.colors))
     l.colors, l.class_opacity = ramp[::-1] if dark else ramp, None
     l.notes.append(f"layer '{l.id}': its cells are small on the sheet, so its classes take the whole of the ramp and none is faded")
+
+
+def small_steps(plan, l, c: dict) -> None:
+    """Classes of a number on small patches here and there (the fires of twenty-five years): the palest step of an area's ramp is the land's colour, and
+    nothing beside it says there is an area. They take the ramp small cells take."""
+    if c.get("colors") or user_palette(palette_of(l.spec).get("name")) or map_look.ground_kind(plan.tokens) != "light" or plan.tokens.get("_chroma_cap") is not None:
+        return
+    anchor, dark = getattr(l, "_warm", None) or _anchor(l, plan.tokens) or plan.tokens["emphasis"], cl.lab(l.colors[0])[0] < cl.lab(l.colors[-1])[0]
+    ramp = map_look.for_small_cells(anchor, len(l.colors))
+    l.colors, l.class_opacity = ramp[::-1] if dark else ramp, None
+    l.notes.append(f"layer '{l.id}': its areas are small patches on open land, so its palest class starts darker than the land")
 
 
 def small_patches(plan, l) -> None:
@@ -440,12 +465,15 @@ def small_patches(plan, l) -> None:
     on open land it read as a stain of the ground."""
     from display import edges, symbols
     asked = {"opacity", "fill_opacity"} & set(l.spec.get("symbol") or {})
-    if (l.kind != "polygon" or l.role != "polygons" or l.cls.kind != "categorical" or l.palette_kind != "categorical" or asked or l.gdf is None or not len(l.gdf)
+    steps = l.cls.kind == "numeric" and l.palette_kind == "sequential" and len(l.colors or []) >= 2
+    if (l.kind != "polygon" or l.role != "polygons" or not (steps or l.cls.kind == "categorical" and l.palette_kind == "categorical") or asked or l.gdf is None or not len(l.gdf)
             or plan.extent is None or not str((l.colors or [""])[0]).startswith("#")):
         return
     width, share = edges.patches(l.gdf.geometry.values, plan.extent)
     if width * symbols.sheet_frame(plan).scale < limits.get("small_patch_mm") and share < limits.get("small_patch_share_max"):
         l.fill_opacity = l.symbol["opacity"] = 1.0
+        if steps:
+            return small_steps(plan, l, l.spec.get("classification") or {})
         l.notes.append(f"layer '{l.id}': its areas are small patches on open land, so they are drawn solid")
 
 
@@ -795,11 +823,7 @@ def ordered_colors(t: dict, k: int, how: dict, anchor: str | None, plan, kind: s
             break
     worst, cols, ramp = max(tried, key=lambda x: x[0])
     if thin_mark and n >= limits.get("thin_ramp_classes_min") and g == "light" and not t.get("_ramp"):
-        # neighbouring steps of an area's ramp are close together on thin lines: a thin mark's ramp starts at the lightest step that holds
-        # its contrast and runs darker than an area's (a line on light land still reads near black)
-        dark = limits.get("thin_ramp_dark_oklab_l")
-        hi = next((x / 100 for x in range(88, 50, -2) if cl.contrast(map_look._arm(base, 3, x / 100, dark, map_look.CHROMA_MAX_BOLD)[0], ground) >= need), 0.6)
-        thin = map_look._arm(base, n, hi, dark, map_look.CHROMA_MAX_BOLD)
+        thin = map_look.thin_ramp(base, n, ground)
         de_now = min((cl.delta_e(a, b) for a, b in zip(cols, cols[1:])), default=99.0)
         de_thin = min((cl.delta_e(a, b) for a, b in zip(thin, thin[1:])), default=99.0)
         cvd_thin = min((cl.cvd_min_delta_e(a, b) for a, b in zip(thin, thin[1:])), default=99.0)

@@ -210,6 +210,34 @@ entries:
   rev: 2
   tags_digest: e816596f85dd
   entry_digest: b721bb6f2258
+- id: ref.boundary.us-ca.protected.state-parks
+  file: entries/data/ref.boundary.us-ca.protected.state-parks.yaml
+  type: boundary
+  status: active
+  rev: 1
+  tags_digest: 76f9a4eed081
+  entry_digest: efd2f491dec0
+- id: ref.boundary.us-fl.protected.state-parks
+  file: entries/data/ref.boundary.us-fl.protected.state-parks.yaml
+  type: boundary
+  status: active
+  rev: 1
+  tags_digest: 4d78f6a6f54d
+  entry_digest: bb7c937846b6
+- id: ref.boundary.us-tx.protected.state-parks
+  file: entries/data/ref.boundary.us-tx.protected.state-parks.yaml
+  type: boundary
+  status: active
+  rev: 1
+  tags_digest: 19d9adb17ed9
+  entry_digest: f62524ddb932
+- id: ref.boundary.us-wa.protected.state-parks
+  file: entries/data/ref.boundary.us-wa.protected.state-parks.yaml
+  type: boundary
+  status: active
+  rev: 1
+  tags_digest: 5d293ceeae1b
+  entry_digest: ed29a331472f
 - id: ref.boundary.us.aiannh.cb500k
   file: entries/data/ref.boundary.us.aiannh.cb500k.yaml
   type: boundary
@@ -553,6 +581,20 @@ entries:
   rev: 1
   tags_digest: 70c0ec5b6f1a
   entry_digest: 7929053207eb
+- id: ref.context.us-ca.hazard.fire-perimeters
+  file: entries/data/ref.context.us-ca.hazard.fire-perimeters.yaml
+  type: context
+  status: active
+  rev: 1
+  tags_digest: 76f9a4eed081
+  entry_digest: 8066e20e74e0
+- id: ref.context.us-wa.hazard.fire-perimeters
+  file: entries/data/ref.context.us-wa.hazard.fire-perimeters.yaml
+  type: context
+  status: active
+  rev: 1
+  tags_digest: 5d293ceeae1b
+  entry_digest: 2f1a02a85590
 - id: ref.context.us.hazard.fema-nfhl
   file: entries/data/ref.context.us.hazard.fema-nfhl.yaml
   type: context
@@ -977,9 +1019,9 @@ entries:
   file: entries/data/ref.infrastructure.us.road.tiger-all.yaml
   type: infrastructure
   status: active
-  rev: 1
+  rev: 2
   tags_digest: 47a3abff0b3c
-  entry_digest: f0e3b304401f
+  entry_digest: 6d6872c3d11b
 - id: ref.infrastructure.us.road.tiger-primary
   file: entries/data/ref.infrastructure.us.road.tiger-primary.yaml
   type: infrastructure
@@ -991,9 +1033,9 @@ entries:
   file: entries/data/ref.infrastructure.us.road.tiger-prisec.yaml
   type: infrastructure
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 3d59856d0559
-  entry_digest: da6dbe33cdf3
+  entry_digest: a2fc3491b221
 - id: ref.infrastructure.us.structure.nsd
   file: entries/data/ref.infrastructure.us.structure.nsd.yaml
   type: infrastructure
@@ -1505,6 +1547,13 @@ entries:
   rev: 1
   tags_digest: 60a8ee6b72b8
   entry_digest: 18c484c28656
+- id: ref.public-service.us-wa.transit.king-county-metro
+  file: entries/data/ref.public-service.us-wa.transit.king-county-metro.yaml
+  type: public-service
+  status: active
+  rev: 1
+  tags_digest: b4bdb7a60bc7
+  entry_digest: 9b93066388b2
 - id: ref.public-service.us-wa.transit.onebusaway-pugetsound
   file: entries/data/ref.public-service.us-wa.transit.onebusaway-pugetsound.yaml
   type: public-service
@@ -1817,9 +1866,9 @@ entries:
   file: entries/data/ref.statistic.us.lodes.lehd.yaml
   type: statistic
   status: active
-  rev: 2
+  rev: 3
   tags_digest: 3b5119845943
-  entry_digest: ffae191eb0b3
+  entry_digest: 2ccca9e371f0
 - id: ref.statistic.us.storm-events.noaa
   file: entries/data/ref.statistic.us.storm-events.noaa.yaml
   type: statistic

@@ -16,7 +16,7 @@
     --repair            make invalid geometry valid (make_valid), drop empty geometry and reduce GeometryCollections to their
                         polygons, lines or points; the counts and the area change are reported (MAP-DATA-002), and a repair that
                         moves more than 1 percent of the area blocks (the data needs looking at, not a silent fix)
-    several SRC         are merged (reprojected to the first source's CRS; attributes are unioned)
+    several SRC         are merged (reprojected to the first source's CRS; attributes are unioned);  --source-field state  writes each one's file name
     --overwrite         replace an existing output;  --no-strict  keep the output even when a check blocks
 
 Styled and tiled outputs (M14):
@@ -88,6 +88,16 @@ def _safe_name(value) -> str:
 
 # --------------------------------------------------------------------------- operations
 
+def tell_apart(frames: list, sources: list[str], field: str) -> list:
+    """Each source's rows with the source's own name in `field`, so four states' parks still say which state they are of once they are one file."""
+    out = []
+    for f, s in zip(frames, sources, strict=True):
+        if field in f.columns:
+            raise ConvertError(f"--source-field {field}: a source has a field of that name already; give another name")
+        out.append(f.assign(**{field: Path(str(s).split("::")[0]).stem}))
+    return out
+
+
 def merge(frames: list, notes: list):
     import geopandas as gpd
     import pandas as pd
@@ -140,6 +150,9 @@ def repair(gdf):
     parts = []
     if n_fixed:
         parts.append(f"{n_fixed} invalid geometr{'y was' if n_fixed == 1 else 'ies were'} made valid (area changed by {change * 100:.3f} percent)")
+    holes = max((int((f.get("detail") or {}).get("holes", 0)) for f in findings if isinstance(f.get("detail"), dict)), default=0)
+    if holes:
+        parts.append(f"{holes} hole(s) that came as shapes of their own are holes again")
     if n_coll:
         parts.append(f"{n_coll} geometry collection(s) reduced to their polygons, lines or points")
     if n_empty:
@@ -329,7 +342,7 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
             select: list[str] | None = None, rename_map: dict | None = None, dissolve_by: str | None = None, agg: dict | None = None,
             simplify_tol: float | None = None, split_by: str | None = None, overwrite: bool = False, strict: bool = True,
             lat_col=None, lon_col=None, wkt_col=None, do_repair: bool = False, ops: list | None = None, clip_layer: str | None = None,
-            minzoom: int | None = None, maxzoom=None, kml_style=None, kml_legend: bool = False, engine: str | None = None) -> dict:
+            minzoom: int | None = None, maxzoom=None, kml_style=None, kml_legend: bool = False, engine: str | None = None, source_field: str | None = None) -> dict:
     """engine: auto | pandas | duckdb, what runs --where on a CSV or GeoParquet source (duck_engine, M16); the report says which ran.
     ops: geo_ops op dicts ({"op": name, ...}) run after rename and before dissolve; clip_layer: PATH[:LAYER] of a polygon file,
     available to the ops as layer 'clip' (a {"op": "clip", "layer": "clip"} op is prepended when no op names it).
@@ -386,6 +399,9 @@ def convert(sources: list[str], out: str, *, fmt: str | None = None, layer: str 
         frames = repaired
     for i, f in enumerate(frames):
         in_findings += [dict(x, message=(f"source {i + 1}: " if len(frames) > 1 else "") + x["message"]) for x in dl.lint_data(f, assumed=False) if x["id"] != "MAP-DATA-001" or x["severity"] != "INFO"]
+    if source_field and len(frames) != len(sources):
+        raise ConvertError("--source-field is for several sources merged into one file, each read as one layer")
+    frames = tell_apart(frames, sources, source_field) if source_field else frames
     gdf = merge(frames, notes) if len(frames) > 1 else frames[0]
     if gdf.crs is None and t_srs:
         raise ConvertError("the data has no CRS, so it cannot be reprojected. Say which CRS it uses with --crs-assume")
@@ -597,6 +613,7 @@ def main(argv=None) -> int:
     ap.add_argument("--agg")
     ap.add_argument("--simplify", type=float)
     ap.add_argument("--split-by")
+    ap.add_argument("--source-field", help="several sources: a new field that says which file each feature came from")
     ap.add_argument("--lat-col")
     ap.add_argument("--lon-col")
     ap.add_argument("--wkt-col")
@@ -631,7 +648,7 @@ def main(argv=None) -> int:
         rep = convert(a.sources, a.out, fmt=a.format, layer=a.layer, out_layer=a.out_layer, crs_assume=a.crs_assume, t_srs=a.t_srs,
                       bbox=a.bbox, do_clip=a.clip, where=a.where, select=a.select.split(",") if a.select else None,
                       rename_map=parse_pairs(a.rename), dissolve_by=a.dissolve, agg=parse_pairs(a.agg), simplify_tol=a.simplify,
-                      split_by=a.split_by, overwrite=a.overwrite, strict=not a.no_strict, lat_col=a.lat_col, lon_col=a.lon_col, wkt_col=a.wkt_col,
+                      split_by=a.split_by, source_field=a.source_field, overwrite=a.overwrite, strict=not a.no_strict, lat_col=a.lat_col, lon_col=a.lon_col, wkt_col=a.wkt_col,
                       do_repair=a.repair, ops=ops or None, clip_layer=a.clip_layer, minzoom=a.minzoom, maxzoom=a.maxzoom, kml_style=a.kml_style,
                       kml_legend=a.kml_legend, engine=a.engine)
     except geo_io.AmbiguousColumns as e:

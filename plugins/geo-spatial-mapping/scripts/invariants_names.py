@@ -20,8 +20,9 @@ def print_(part: dict) -> list[dict]:
     nm, on, out = part.get("names") or {}, part["surface"], []
     if nm.get("twice"):
         out.append(finding("MAP-INV-401", f"{on}: a place is named twice: {_few(' / '.join(p) for p in nm['twice'])}", {"names": nm["twice"]}))
-    if nm.get("missing"):
-        out.append(finding("MAP-INV-402", f"{on}: the capital, seat or largest places of what the map shows are not named: {_few(nm['missing'])}", {"names": nm["missing"]}))
+    missing = [m for m in nm.get("missing") or [] if not _titled(m, part.get("title"))]
+    if missing:
+        out.append(finding("MAP-INV-402", f"{on}: the capital, seat or largest places of what the map shows are not named: {_few(missing)}", {"names": missing}))
     hit = [*(f"{a} over {b}" for a, b in nm.get("over") or []), *(f"{a} under the {b}" for a, b in nm.get("under") or []), *(f"{a} at the edge" for a in nm.get("cut") or [])]
     if hit:
         out.append(finding("MAP-INV-403", f"{on}: names that cannot be read whole: {_few(hit)}", {"names": hit}))
@@ -48,6 +49,11 @@ def _asked(nm: dict, on: str) -> list[dict]:
     return out
 
 
+def _titled(name: str, title) -> bool:
+    """Whether the map's own title says the place: a map called so needs no second Montréal among its stations."""
+    return f" {dn.key(name)} " in f" {dn.key(' '.join(str(t) for v in (title.values() if isinstance(title, dict) else [title or '']) for t in (v if isinstance(v, (list, tuple)) else [v])))} "
+
+
 def page(part: dict) -> list[dict]:
     out, nm = _asked(part.get("names") or {}, "page"), part.get("names") or {}
     for s in part.get("seen") or []:
@@ -60,7 +66,7 @@ def page(part: dict) -> list[dict]:
         if twice:
             out.append(finding("MAP-INV-401", f"{on}: a place is named twice: {_few(' / '.join(p) for p in twice)}", {"names": twice}))
         view = (s.get("state") or {}).get("must")
-        missing = [m for m in (nm.get("must") or [] if view is None else view) if not any(dn.same_place(m, g["t"]) for g in got)]
+        missing = [m for m in (nm.get("must") or [] if view is None else view) if not _titled(m, part.get("title")) and not any(dn.same_place(m, g["t"]) for g in got)]
         if missing:
             out.append(finding("MAP-INV-402", f"{on}: the capital, seat or largest places of what the page shows are not named as it opens: {_few(missing)}", {"names": missing}))
         out += _outside(on, sum(1 for g in places if g.get("out")), len(places))

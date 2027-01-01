@@ -1091,7 +1091,7 @@ def load_source(layer: dict, base: Path, window=None):
         ent = None
         if src.get("adapter"):
             import adapters
-            ent = adapters.get(src["adapter"]).entry()
+            ent = adapters.dated(adapters.get(src["adapter"]).entry(), info.get("vintage"))
         return gdf, ent, False, [{"message": n} for n in notes] + [{"step": s} for s in steps], None
     if t == "adapter":                       # 3.1.0: a data adapter that gives polygons (Ofcom's councils): `source: {type: adapter, adapter: NAME, ...}`
         import adapters
@@ -3275,6 +3275,8 @@ DASHES = {"dashed": "1.2 0.8", "dotted": "0.2 0.6", "dash-dot": "1.2 0.6 0.2 0.6
 
 def dash_array(d) -> str:
     """symbol.dash as an SVG dash list in mm: a name (dashed, dotted, dash-dot), a list of numbers, or a string of numbers (1.2.0 on polygons)."""
+    if d is True:
+        return DASHES["dashed"]
     if isinstance(d, (list, tuple)):
         return " ".join(f"{float(x):g}" for x in d)
     return DASHES.get(str(d).strip().lower(), str(d))

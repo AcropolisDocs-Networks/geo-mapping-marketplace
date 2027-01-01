@@ -90,6 +90,11 @@ class Adapter:
         return d
 
 
+def dated(entry: dict | None, vintage: str | None) -> dict | None:
+    """The library's entry with the date of the files read: the entry of a source filed twice a year names no date of its own."""
+    return {**entry, "vintage": {**(entry.get("vintage") or {}), "current": vintage}} if entry and vintage else entry
+
+
 def get(name: str) -> Adapter:
     mod = REGISTRY.get(ALIASES.get(str(name), str(name)))
     if mod is None:

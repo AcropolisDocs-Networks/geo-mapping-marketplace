@@ -45,6 +45,7 @@ CYRILLIC = str.maketrans("абвгдезиклмнопрстуфхцчшжјћђ
 CYRILLIC.update(str.maketrans({"љ": "lj", "њ": "nj", "џ": "dz", "ю": "ju", "я": "ja", "щ": "st", "ъ": "a", "ь": ""}))
 
 # Words that say what kind of place it is, not which: a name with one more of them is the same place
+SHARE_WORDS = frozenset("most much all half part parts some rest north south east west northern southern eastern western edge centre center".split())      # "Most of Texas" says Texas
 KIND_WORDS = frozenset("""
     subzone zone planning area district ward quarter neighbourhood neighborhood precinct estate borough city town village municipality
     municipio municipality municipal ciudad delegacion alcaldia colonia barrio villa comuna comune commune ville arrondissement arr quartier faubourg
@@ -159,6 +160,14 @@ def same_place(a, b) -> bool:
         short, long_ = sorted((wa, wb), key=len)
         return len(short) > 1 and short == long_[:len(short)]
     return False
+
+
+def said_longer(name: str, placed: dict, area) -> str:
+    """The name of `placed` ({name: [(x, y)]}) that says the same place inside `area`, or `name`: WESTMINSTER stood over "City of Westminster"."""
+    import shapely
+    if name in placed:
+        return name
+    return next((k for k, at in placed.items() if same_place(k, name) and any(area.contains(shapely.Point(q)) for q in at)), name)
 
 
 WRITTEN_OUT = {"st": "saint", "ste": "sainte", "mt": "mount", "ft": "fort"}   # St. George and Saint George are one town
